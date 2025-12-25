@@ -50,9 +50,6 @@ services:
       REDIS_ENABLED: "true"
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      
-      # JWT
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-use-a-long-random-string}
     depends_on:
       postgres:
         condition: service_healthy

@@ -14,7 +14,14 @@ from fastapi.responses import RedirectResponse
 
 from api.exceptions import register_exception_handlers
 from api.middleware import configure_middleware
-from api.routes import health_router, auth_router, documents_router, extraction_router, ambiguity_router, generation_router, simulation_router
+from api.routes import (
+    health_router,
+    documents_router,
+    extraction_router,
+    ambiguity_router,
+    generation_router,
+    simulation_router,
+)
 from config import settings, setup_logging, get_logger
 from database import init_db, close_db
 from services.storage import init_minio
@@ -57,10 +64,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             hint="MinIO will be initialized on first request",
         )
 
-    # Initialize services (will be added in later increments)
-    # - LLM provider
-    # - Security scanners
-
     yield
 
     # Shutdown
@@ -69,10 +72,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Close database connections
     await close_db()
     logger.info("Database connections closed")
-    
-    # Cleanup resources (will be added in later increments)
-    # - Close MinIO client
-    # - Cleanup LLM resources
 
 
 def create_application() -> FastAPI:
@@ -98,9 +97,9 @@ def create_application() -> FastAPI:
             "detection, and code generation."
         ),
         version="1.0.0",
-        docs_url="/docs" if settings.debug else None,
-        redoc_url="/redoc" if settings.debug else None,
-        openapi_url="/openapi.json" if settings.debug else None,
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
         lifespan=lifespan,
     )
 
@@ -112,19 +111,16 @@ def create_application() -> FastAPI:
 
     # Include routers
     app.include_router(health_router, prefix=settings.api_prefix)
-    app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(documents_router, prefix=settings.api_prefix)
     app.include_router(extraction_router, prefix=settings.api_prefix)
     app.include_router(ambiguity_router, prefix=settings.api_prefix)
     app.include_router(generation_router, prefix=settings.api_prefix)
     app.include_router(simulation_router, prefix=settings.api_prefix)
 
-    # Root redirect to docs (in development) or health check (in production)
+    # Root redirect to docs
     @app.get("/", include_in_schema=False)
     async def root():
-        if settings.debug:
-            return RedirectResponse(url="/docs")
-        return RedirectResponse(url=f"{settings.api_prefix}/health")
+        return RedirectResponse(url="/docs")
 
     return app
 
@@ -143,4 +139,3 @@ if __name__ == "__main__":
         reload=settings.debug,
         log_level=settings.log_level.lower(),
     )
-

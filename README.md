@@ -10,7 +10,6 @@ AI-powered backend for converting policy documents (PDF, DOCX, HTML) into execut
 - **Ambiguity Detection**: Identify and flag ambiguous policy statements for human review
 - **Code Generation**: Generate DMN XML and Drools DRL files
 - **Simulation**: Test generated rules with custom test scenarios
-- **Authentication**: OIDC and SAML 2.0 SSO with role-based access control (RBAC)
 - **Performance**: Caching, rate limiting, and token tracking
 
 ---
@@ -284,31 +283,6 @@ PII_DETECTION_ENABLED=true
 PII_ENTITIES=PERSON,EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,US_SSN,IP_ADDRESS
 ```
 
-#### Authentication (OIDC)
-```env
-OIDC_ENABLED=true
-OIDC_ISSUER_URL=https://your-idp.com
-OIDC_CLIENT_ID=your-client-id
-OIDC_CLIENT_SECRET=your-client-secret
-OIDC_REDIRECT_URI=http://localhost:8000/api/v1/auth/callback
-```
-
-#### Authentication (SAML 2.0)
-```env
-SAML_ENABLED=true
-SAML_IDP_METADATA_URL=https://your-idp.com/metadata
-SAML_SP_ENTITY_ID=policy-to-rules-generator
-SAML_ACS_URL=http://localhost:8000/api/v1/auth/saml/acs
-```
-
-#### JWT & Session
-```env
-JWT_SECRET_KEY=your-super-secret-key-change-in-production
-JWT_ALGORITHM=HS256
-JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
-SESSION_DURATION_HOURS=8
-```
-
 #### Redis (Optional Caching)
 ```env
 REDIS_ENABLED=true
@@ -327,7 +301,6 @@ Upload a PDF, DOCX, or HTML policy document for processing:
 
 ```bash
 curl -X POST "http://localhost:8000/api/v1/documents" \
-  -H "Authorization: Bearer <token>" \
   -F "file=@policy.pdf"
 ```
 
@@ -352,13 +325,11 @@ Extract rules from the uploaded document using AI:
 ```bash
 # Simple extraction (single LLM call per chunk)
 curl -X POST "http://localhost:8000/api/v1/extraction/simple" \
-  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"document_id": "doc_abc123"}'
 
 # Agent-based extraction (multi-step reasoning with LangGraph)
 curl -X POST "http://localhost:8000/api/v1/extraction/agent" \
-  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{
     "document_id": "doc_abc123",
@@ -410,7 +381,6 @@ curl "http://localhost:8000/api/v1/ambiguity/doc_abc123"
 
 # Resolve an ambiguity
 curl -X POST "http://localhost:8000/api/v1/ambiguity/amb_xyz789/resolve" \
-  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"resolution": "30 days"}'
 ```
@@ -422,7 +392,6 @@ Generate DMN or Drools code from extracted rules:
 ```bash
 # Generate DMN (Decision Model and Notation)
 curl -X POST "http://localhost:8000/api/v1/generation/dmn" \
-  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{
     "document_id": "doc_abc123",
@@ -432,7 +401,6 @@ curl -X POST "http://localhost:8000/api/v1/generation/dmn" \
 
 # Generate Drools DRL
 curl -X POST "http://localhost:8000/api/v1/generation/drools" \
-  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{
     "document_id": "doc_abc123",
@@ -465,7 +433,6 @@ Run test scenarios against generated rules:
 
 ```bash
 curl -X POST "http://localhost:8000/api/v1/simulation/run" \
-  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{
     "document_id": "doc_abc123",
@@ -517,16 +484,6 @@ curl -X POST "http://localhost:8000/api/v1/simulation/run" \
 | `/api/v1/health/live` | GET | Kubernetes liveness probe |
 | `/api/v1/health/ready` | GET | Kubernetes readiness probe |
 
-### Authentication
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/v1/auth/login` | POST | Initiate OIDC/SAML login |
-| `/api/v1/auth/callback` | GET | OIDC callback |
-| `/api/v1/auth/saml/acs` | POST | SAML assertion consumer |
-| `/api/v1/auth/me` | GET | Get current user info |
-| `/api/v1/auth/logout` | POST | End session |
-
 ### Documents
 
 | Endpoint | Method | Description |
@@ -574,7 +531,6 @@ curl -X POST "http://localhost:8000/api/v1/simulation/run" \
 policy-to-rules-bot/
 ├── api/                        # FastAPI routes & middleware
 │   ├── routes/                 # API route handlers
-│   │   ├── auth.py            # Authentication endpoints
 │   │   ├── documents.py       # Document management
 │   │   ├── extraction.py      # Rule extraction
 │   │   ├── generation.py      # DMN/Drools generation
@@ -589,13 +545,11 @@ policy-to-rules-bot/
 │   ├── connection.py          # Async session management
 │   └── migrations/            # Alembic migrations
 ├── models/                     # Pydantic schemas
-│   ├── auth.py                # Auth models (User, Session, Role)
 │   ├── document.py            # Document schemas
 │   ├── rule.py                # Rule extraction schemas
 │   ├── dmn.py                 # DMN models
 │   └── drools.py              # Drools models
 ├── services/                   # Business logic
-│   ├── auth/                  # Authentication (OIDC, SAML, RBAC)
 │   ├── document/              # Document parsing & chunking
 │   ├── extraction/            # LangGraph extraction agent
 │   ├── generation/            # DMN & Drools generators
@@ -612,18 +566,6 @@ policy-to-rules-bot/
 ├── alembic.ini               # Alembic configuration
 └── env.example               # Environment template
 ```
-
----
-
-## User Roles & Permissions
-
-The application uses Role-Based Access Control (RBAC):
-
-| Role | Permissions |
-|------|------------|
-| **Admin** | Full access: manage users, documents, rules, settings |
-| **Analyst** | Create/edit documents, extract rules, generate code, run simulations |
-| **Viewer** | Read-only access to documents and generated artifacts |
 
 ---
 

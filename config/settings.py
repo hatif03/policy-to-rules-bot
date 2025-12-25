@@ -186,45 +186,6 @@ class Settings(BaseSettings):
         return [e.strip() for e in self.pii_entities.split(",") if e.strip()]
 
     # =========================================================================
-    # Authentication Settings
-    # =========================================================================
-    # OIDC
-    oidc_enabled: bool = Field(default=False, description="Enable OIDC authentication")
-    oidc_issuer_url: str = Field(default="", description="OIDC issuer URL")
-    oidc_client_id: str = Field(default="", description="OIDC client ID")
-    oidc_client_secret: str = Field(default="", description="OIDC client secret")
-    oidc_redirect_uri: str = Field(default="", description="OIDC redirect URI")
-
-    # SAML
-    saml_enabled: bool = Field(default=False, description="Enable SAML authentication")
-    saml_idp_metadata_url: str = Field(default="", description="SAML IDP metadata URL")
-    saml_sp_entity_id: str = Field(default="", description="SAML SP entity ID")
-    saml_acs_url: str = Field(default="", description="SAML ACS URL")
-
-    # JWT
-    jwt_secret_key: str = Field(
-        default="change-me-in-production", description="JWT secret key"
-    )
-    jwt_algorithm: str = Field(default="HS256", description="JWT algorithm")
-    jwt_access_token_expire_minutes: int = Field(
-        default=30, description="Access token expiration in minutes"
-    )
-    jwt_refresh_token_expire_days: int = Field(
-        default=7, description="Refresh token expiration in days"
-    )
-
-    # Session
-    session_cookie_name: str = Field(
-        default="policy_rules_session", description="Session cookie name"
-    )
-    session_duration_hours: int = Field(
-        default=8, description="Session duration in hours"
-    )
-    session_max_idle_minutes: int = Field(
-        default=30, description="Max idle time before session expires"
-    )
-
-    # =========================================================================
     # Redis Settings (Optional)
     # =========================================================================
     redis_enabled: bool = Field(default=False, description="Enable Redis caching")
