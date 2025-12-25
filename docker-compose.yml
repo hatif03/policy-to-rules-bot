@@ -41,10 +41,38 @@ services:
       CLAMAV_PORT: 3310
       PII_DETECTION_ENABLED: "true"
       
-      # LLM Provider (configure based on your choice)
-      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
-      OLLAMA_API_URL: http://ollama:11434
+      # LLM Provider - Configure in .env file
+      # Options: vllm, ollama, openai, azure, bedrock, gemini, groq
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      
+      # vLLM (if using local vLLM server)
+      VLLM_API_URL: ${VLLM_API_URL:-http://host.docker.internal:8080/v1}
+      VLLM_MODEL_NAME: ${VLLM_MODEL_NAME:-meta-llama/Llama-3.1-8B-Instruct}
+      
+      # Ollama (if using local Ollama)
+      OLLAMA_API_URL: ${OLLAMA_API_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL_NAME: ${OLLAMA_MODEL_NAME:-llama3.1:8b}
+      
+      # OpenAI
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL_NAME: ${OPENAI_MODEL_NAME:-gpt-4o-mini}
+      
+      # Azure OpenAI
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
+      
+      # AWS Bedrock
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-anthropic.claude-3-5-sonnet-20241022-v2:0}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      
+      # Google Gemini
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL_NAME: ${GEMINI_MODEL_NAME:-gemini-1.5-flash}
+      
+      # Groq
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL_NAME: ${GROQ_MODEL_NAME:-llama-3.1-70b-versatile}
       
       # Redis (optional caching)
       REDIS_ENABLED: "true"
@@ -175,51 +203,6 @@ services:
       - policy-rules-network
     restart: unless-stopped
 
-  # ===========================================================================
-  # Ollama (Local LLM - Optional)
-  # ===========================================================================
-  ollama:
-    image: ollama/ollama:latest
-    container_name: policy-rules-ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    # Uncomment for GPU support (requires nvidia-docker)
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: 1
-    #           capabilities: [gpu]
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
-    networks:
-      - policy-rules-network
-    restart: unless-stopped
-
-  # Ollama model setup (pull model on startup)
-  ollama-setup:
-    image: curlimages/curl:latest
-    container_name: policy-rules-ollama-setup
-    depends_on:
-      ollama:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      echo 'Pulling Ollama model (this may take a while)...';
-      curl -X POST http://ollama:11434/api/pull -d '{\"name\": \"llama3.1:8b\"}';
-      echo 'Model pulled successfully';
-      exit 0;
-      "
-    networks:
-      - policy-rules-network
-
 # ===========================================================================
 # Networks
 # ===========================================================================
@@ -239,6 +222,3 @@ volumes:
     driver: local
   clamav_data:
     driver: local
-  ollama_data:
-    driver: local
-

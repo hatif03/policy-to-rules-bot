@@ -1,0 +1,71 @@
+# Policy-to-Rules Generator - Ollama Service (Optional)
+# 
+# Use this file if you want to run Ollama locally in Docker.
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
+#
+# Then set in your .env:
+#   LLM_PROVIDER=ollama
+#   OLLAMA_API_URL=http://ollama:11434
+
+version: '3.8'
+
+services:
+  # Override app to depend on ollama
+  app:
+    environment:
+      LLM_PROVIDER: ollama
+      OLLAMA_API_URL: http://ollama:11434
+      OLLAMA_MODEL_NAME: ${OLLAMA_MODEL_NAME:-llama3.1:8b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  # ===========================================================================
+  # Ollama (Local LLM)
+  # ===========================================================================
+  ollama:
+    image: ollama/ollama:latest
+    container_name: policy-rules-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # Uncomment for GPU support (requires nvidia-docker)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+  # Ollama model setup (pull model on startup)
+  ollama-setup:
+    image: curlimages/curl:latest
+    container_name: policy-rules-ollama-setup
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      echo 'Pulling Ollama model (this may take a while)...';
+      curl -X POST http://ollama:11434/api/pull -d '{\"name\": \"llama3.1:8b\"}';
+      echo 'Model pulled successfully';
+      exit 0;
+      "
+    networks:
+      - policy-rules-network
+
+volumes:
+  ollama_data:
+    driver: local
+

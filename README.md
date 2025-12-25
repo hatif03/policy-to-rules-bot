@@ -578,6 +578,10 @@ policy-to-rules-bot/
 git clone <repository-url>
 cd policy-to-rules-bot
 
+# Create .env with your LLM provider settings
+cp env.example .env
+# Edit .env to configure your preferred LLM provider
+
 # Start all services (production mode)
 docker-compose up -d
 
@@ -594,7 +598,6 @@ docker-compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 | **MinIO** | 9000/9001 | S3-compatible storage |
 | **Redis** | 6379 | Caching layer |
 | **ClamAV** | 3310 | Malware scanning |
-| **Ollama** | 11434 | Local LLM inference |
 
 ### Access Points
 
@@ -642,24 +645,47 @@ docker-compose up -d app
 .\scripts\docker-stop.ps1 -RemoveVolumes
 ```
 
-### Using Cloud LLM Providers with Docker
+### Configuring LLM Providers with Docker
 
-To use cloud providers instead of Ollama, set environment variables:
+Create a `.env` file with your provider settings:
 
+**Cloud Providers (OpenAI, Azure, Bedrock, Gemini, Groq):**
 ```bash
-# OpenAI
-docker-compose up -d
-docker-compose exec app bash -c "export LLM_PROVIDER=openai OPENAI_API_KEY=sk-..."
+# .env file
+LLM_PROVIDER=openai
+OPENAI_API_KEY=sk-your-key-here
+OPENAI_MODEL_NAME=gpt-4o-mini
 
-# Or create a .env file
-echo "LLM_PROVIDER=openai" >> .env
-echo "OPENAI_API_KEY=sk-..." >> .env
+# Then start
 docker-compose up -d
 ```
 
-### GPU Support for Ollama
+**Local vLLM (running on host machine):**
+```bash
+# .env file
+LLM_PROVIDER=vllm
+VLLM_API_URL=http://host.docker.internal:8080/v1
+VLLM_MODEL_NAME=meta-llama/Llama-3.1-8B-Instruct
+```
 
-For GPU-accelerated inference, uncomment the GPU section in `docker-compose.yml`:
+**Local Ollama (running on host machine):**
+```bash
+# .env file
+LLM_PROVIDER=ollama
+OLLAMA_API_URL=http://host.docker.internal:11434
+OLLAMA_MODEL_NAME=llama3.1:8b
+```
+
+### Optional: Run Ollama in Docker
+
+If you want to run Ollama as a Docker container alongside the app:
+
+```bash
+# Start with Ollama container included
+docker-compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
+```
+
+For GPU-accelerated Ollama, edit `docker-compose.ollama.yml` and uncomment:
 
 ```yaml
 ollama:
