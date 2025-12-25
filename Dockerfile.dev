@@ -8,9 +8,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
     pkg-config \
-    libxml2-dev \
-    libxmlsec1-dev \
-    libxmlsec1-openssl \
     curl \
     git \
     && rm -rf /var/lib/apt/lists/*
@@ -23,8 +20,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Download spaCy model
-RUN python -m spacy download en_core_web_lg
+# Download spaCy model (using smaller model for faster builds)
+RUN python -m spacy download en_core_web_sm
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \
@@ -36,4 +33,3 @@ EXPOSE 8000
 
 # Default command (can be overridden)
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
-
