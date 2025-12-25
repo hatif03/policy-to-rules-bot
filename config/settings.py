@@ -83,25 +83,78 @@ class Settings(BaseSettings):
     # =========================================================================
     # LLM Provider Settings
     # =========================================================================
-    llm_provider: Literal["vllm", "ollama", "openai"] = Field(
-        default="vllm", description="LLM provider"
+    llm_provider: Literal["vllm", "ollama", "openai", "azure", "bedrock", "gemini", "groq"] = Field(
+        default="vllm", description="LLM provider to use"
     )
 
-    # vLLM Settings
+    # Common LLM Parameters
+    llm_temperature: float = Field(default=0.1, ge=0.0, le=2.0, description="LLM temperature")
+    llm_max_tokens: int = Field(default=4096, ge=1, description="Max tokens for LLM response")
+    llm_top_p: float = Field(default=0.9, ge=0.0, le=1.0, description="Top-p sampling")
+
+    # -------------------------------------------------------------------------
+    # vLLM Settings (Local high-performance inference)
+    # -------------------------------------------------------------------------
     vllm_api_url: str = Field(default="http://localhost:8080/v1", description="vLLM API URL")
     vllm_model_name: str = Field(
         default="meta-llama/Llama-3.1-8B-Instruct", description="vLLM model name"
     )
     vllm_api_key: str = Field(default="", description="vLLM API key (if required)")
 
-    # Ollama Settings
+    # -------------------------------------------------------------------------
+    # Ollama Settings (Local easy deployment)
+    # -------------------------------------------------------------------------
     ollama_api_url: str = Field(default="http://localhost:11434", description="Ollama API URL")
     ollama_model_name: str = Field(default="llama3.1:8b", description="Ollama model name")
 
-    # LLM Parameters
-    llm_temperature: float = Field(default=0.1, ge=0.0, le=2.0, description="LLM temperature")
-    llm_max_tokens: int = Field(default=4096, ge=1, description="Max tokens for LLM response")
-    llm_top_p: float = Field(default=0.9, ge=0.0, le=1.0, description="Top-p sampling")
+    # -------------------------------------------------------------------------
+    # OpenAI Settings
+    # -------------------------------------------------------------------------
+    openai_api_key: str = Field(default="", description="OpenAI API key")
+    openai_model_name: str = Field(default="gpt-4o-mini", description="OpenAI model name")
+    openai_api_url: str = Field(
+        default="https://api.openai.com/v1", description="OpenAI API URL (for proxies)"
+    )
+
+    # -------------------------------------------------------------------------
+    # Azure OpenAI Settings
+    # -------------------------------------------------------------------------
+    azure_openai_endpoint: str = Field(
+        default="", description="Azure OpenAI endpoint (e.g., https://your-resource.openai.azure.com)"
+    )
+    azure_openai_api_key: str = Field(default="", description="Azure OpenAI API key")
+    azure_openai_deployment: str = Field(
+        default="", description="Azure OpenAI deployment name"
+    )
+    azure_openai_api_version: str = Field(
+        default="2024-02-15-preview", description="Azure OpenAI API version"
+    )
+
+    # -------------------------------------------------------------------------
+    # AWS Bedrock Settings
+    # -------------------------------------------------------------------------
+    bedrock_model_id: str = Field(
+        default="anthropic.claude-3-5-sonnet-20241022-v2:0",
+        description="Bedrock model ID (e.g., anthropic.claude-3-5-sonnet-20241022-v2:0)"
+    )
+    aws_region: str = Field(default="us-east-1", description="AWS region for Bedrock")
+    aws_profile: str | None = Field(default=None, description="AWS profile name (optional)")
+
+    # -------------------------------------------------------------------------
+    # Google Gemini Settings
+    # -------------------------------------------------------------------------
+    gemini_api_key: str = Field(default="", description="Google AI API key for Gemini")
+    gemini_model_name: str = Field(
+        default="gemini-1.5-flash", description="Gemini model name"
+    )
+
+    # -------------------------------------------------------------------------
+    # Groq Settings (Ultra-fast inference)
+    # -------------------------------------------------------------------------
+    groq_api_key: str = Field(default="", description="Groq API key")
+    groq_model_name: str = Field(
+        default="llama-3.1-70b-versatile", description="Groq model name"
+    )
 
     # =========================================================================
     # Embedding Settings

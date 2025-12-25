@@ -17,23 +17,37 @@ AI-powered backend for converting policy documents (PDF, DOCX, HTML) into execut
 
 ## Supported LLM Providers
 
-The application supports multiple LLM providers through a unified abstraction layer:
+The application supports **7 LLM providers** through a unified abstraction layer. Switch providers by changing a single environment variable.
 
-| Provider | Description | Best For |
-|----------|-------------|----------|
-| **vLLM** | High-performance inference server for local LLMs | Production deployments with GPU |
-| **Ollama** | Easy-to-use local LLM runner | Development and testing |
-| **OpenAI** | OpenAI API (GPT-4, etc.) | Cloud-based inference |
+### Provider Comparison
 
-### Recommended Models
+| Provider | Type | Speed | Cost | Best For |
+|----------|------|-------|------|----------|
+| **vLLM** | Local | ⚡⚡⚡ | Free | Production with GPU |
+| **Ollama** | Local | ⚡⚡ | Free | Development |
+| **OpenAI** | Cloud | ⚡⚡ | $$ | General purpose |
+| **Azure OpenAI** | Cloud | ⚡⚡ | $$ | Enterprise/Compliance |
+| **AWS Bedrock** | Cloud | ⚡⚡ | $$ | AWS ecosystem |
+| **Google Gemini** | Cloud | ⚡⚡ | $ | Long context windows |
+| **Groq** | Cloud | ⚡⚡⚡⚡ | $ | Ultra-fast inference |
 
-| Model | Provider | Size | Notes |
-|-------|----------|------|-------|
-| `meta-llama/Llama-3.1-8B-Instruct` | vLLM | 8B | Recommended for production |
-| `meta-llama/Llama-3.1-70B-Instruct` | vLLM | 70B | Higher accuracy, requires more VRAM |
-| `llama3.1:8b` | Ollama | 8B | Easy local development |
-| `mistral:7b` | Ollama | 7B | Good alternative |
-| `gpt-4o-mini` | OpenAI | - | Cloud fallback option |
+### Recommended Models by Provider
+
+| Provider | Model | Size | Notes |
+|----------|-------|------|-------|
+| **vLLM** | `meta-llama/Llama-3.1-8B-Instruct` | 8B | Balanced performance |
+| **vLLM** | `meta-llama/Llama-3.1-70B-Instruct` | 70B | Higher accuracy |
+| **Ollama** | `llama3.1:8b` | 8B | Easy local setup |
+| **Ollama** | `mistral:7b` | 7B | Good alternative |
+| **OpenAI** | `gpt-4o` | - | Best quality |
+| **OpenAI** | `gpt-4o-mini` | - | Cost-effective |
+| **Azure** | `gpt-4o` (deployment) | - | Enterprise compliance |
+| **Bedrock** | `anthropic.claude-3-5-sonnet-*` | - | Best for reasoning |
+| **Bedrock** | `meta.llama3-1-70b-instruct-v1:0` | 70B | Open source on AWS |
+| **Gemini** | `gemini-1.5-pro` | - | 1M token context |
+| **Gemini** | `gemini-1.5-flash` | - | Fast & cheap |
+| **Groq** | `llama-3.1-70b-versatile` | 70B | Fastest inference |
+| **Groq** | `llama-3.1-8b-instant` | 8B | Ultra-low latency |
 
 ---
 
@@ -151,35 +165,110 @@ MINIO_BUCKET_ARTIFACTS=artifacts
 
 #### LLM Provider
 
-Choose ONE provider and configure it:
+Choose ONE provider and configure it. Switch providers by changing `LLM_PROVIDER`.
 
-**Option 1: vLLM (Recommended for Production)**
+**Common Parameters (all providers):**
+```env
+LLM_TEMPERATURE=0.1          # Lower = more deterministic (0.0-2.0)
+LLM_MAX_TOKENS=4096          # Max output tokens
+LLM_TOP_P=0.9                # Nucleus sampling
+```
+
+---
+
+**Option 1: vLLM (Local - Recommended for Production)**
 ```env
 LLM_PROVIDER=vllm
 VLLM_API_URL=http://localhost:8080/v1
 VLLM_MODEL_NAME=meta-llama/Llama-3.1-8B-Instruct
-VLLM_API_KEY=                # Optional, if authentication is enabled
+VLLM_API_KEY=                # Optional
 ```
 
-**Option 2: Ollama (Recommended for Development)**
+Start vLLM server:
+```bash
+python -m vllm.entrypoints.openai.api_server \
+  --model meta-llama/Llama-3.1-8B-Instruct \
+  --host 0.0.0.0 --port 8080
+```
+
+---
+
+**Option 2: Ollama (Local - Recommended for Development)**
 ```env
 LLM_PROVIDER=ollama
 OLLAMA_API_URL=http://localhost:11434
 OLLAMA_MODEL_NAME=llama3.1:8b
 ```
 
+Install and run:
+```bash
+# Install from https://ollama.ai
+ollama pull llama3.1:8b
+ollama serve
+```
+
+---
+
 **Option 3: OpenAI**
 ```env
 LLM_PROVIDER=openai
 OPENAI_API_KEY=sk-...
+OPENAI_MODEL_NAME=gpt-4o-mini
 ```
 
-**LLM Parameters (all providers):**
+Get API key: https://platform.openai.com/api-keys
+
+---
+
+**Option 4: Azure OpenAI**
 ```env
-LLM_TEMPERATURE=0.1          # Lower = more deterministic
-LLM_MAX_TOKENS=4096
-LLM_TOP_P=0.9
+LLM_PROVIDER=azure
+AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com
+AZURE_OPENAI_API_KEY=your-key
+AZURE_OPENAI_DEPLOYMENT=your-deployment-name
+AZURE_OPENAI_API_VERSION=2024-02-15-preview
 ```
+
+Create resource: https://portal.azure.com → Azure OpenAI
+
+---
+
+**Option 5: AWS Bedrock**
+```env
+LLM_PROVIDER=bedrock
+BEDROCK_MODEL_ID=anthropic.claude-3-5-sonnet-20241022-v2:0
+AWS_REGION=us-east-1
+AWS_PROFILE=                 # Optional, uses default credentials if empty
+```
+
+Requires AWS credentials configured via:
+- Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`)
+- AWS credentials file (`~/.aws/credentials`)
+- IAM role (on EC2/ECS/Lambda)
+
+Install boto3: `pip install boto3`
+
+---
+
+**Option 6: Google Gemini**
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your-key
+GEMINI_MODEL_NAME=gemini-1.5-flash
+```
+
+Get API key: https://aistudio.google.com/app/apikey
+
+---
+
+**Option 7: Groq (Ultra-Fast)**
+```env
+LLM_PROVIDER=groq
+GROQ_API_KEY=gsk_...
+GROQ_MODEL_NAME=llama-3.1-70b-versatile
+```
+
+Get API key: https://console.groq.com/keys
 
 ### Optional Configuration
 
