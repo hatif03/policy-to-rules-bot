@@ -629,56 +629,108 @@ The application uses Role-Based Access Control (RBAC):
 
 ## Docker Deployment
 
-```yaml
-# docker-compose.yml example
-version: '3.8'
-services:
-  app:
-    build: .
-    ports:
-      - "8000:8000"
-    environment:
-      - DATABASE_HOST=postgres
-      - MINIO_ENDPOINT=minio:9000
-      - LLM_PROVIDER=vllm
-      - VLLM_API_URL=http://vllm:8080/v1
-    depends_on:
-      - postgres
-      - minio
-      - vllm
+### Quick Start with Docker
 
-  postgres:
-    image: pgvector/pgvector:pg16
-    environment:
-      POSTGRES_DB: policy_rules_db
-      POSTGRES_PASSWORD: secure_password
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+```bash
+# Clone and start everything
+git clone <repository-url>
+cd policy-to-rules-bot
 
-  minio:
-    image: minio/minio
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    volumes:
-      - minio_data:/data
+# Start all services (production mode)
+docker-compose up -d
 
-  vllm:
-    image: vllm/vllm-openai:latest
-    command: --model meta-llama/Llama-3.1-8B-Instruct --gpu-memory-utilization 0.9
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
-
-volumes:
-  postgres_data:
-  minio_data:
+# Or start in development mode with hot-reload
+docker-compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 ```
+
+### Services Included
+
+| Service | Port | Description |
+|---------|------|-------------|
+| **App** | 8000 | FastAPI application |
+| **PostgreSQL** | 5432 | Database with pgvector |
+| **MinIO** | 9000/9001 | S3-compatible storage |
+| **Redis** | 6379 | Caching layer |
+| **ClamAV** | 3310 | Malware scanning |
+| **Ollama** | 11434 | Local LLM inference |
+
+### Access Points
+
+- **API**: http://localhost:8000
+- **API Docs**: http://localhost:8000/docs
+- **MinIO Console**: http://localhost:9001 (minioadmin/minioadmin)
+- **pgAdmin** (dev mode): http://localhost:5050 (admin@local.dev/admin)
+
+### Docker Commands
+
+```bash
+# Start services
+docker-compose up -d
+
+# View logs
+docker-compose logs -f app
+
+# Run database migrations
+docker-compose exec app alembic upgrade head
+
+# Stop services (keep data)
+docker-compose down
+
+# Stop services and delete data
+docker-compose down -v
+
+# Rebuild after code changes
+docker-compose build app
+docker-compose up -d app
+```
+
+### Windows PowerShell Scripts
+
+```powershell
+# Start in dev mode
+.\scripts\docker-start.ps1 -Mode dev
+
+# Start in production mode
+.\scripts\docker-start.ps1
+
+# Stop (preserve data)
+.\scripts\docker-stop.ps1
+
+# Stop and remove volumes
+.\scripts\docker-stop.ps1 -RemoveVolumes
+```
+
+### Using Cloud LLM Providers with Docker
+
+To use cloud providers instead of Ollama, set environment variables:
+
+```bash
+# OpenAI
+docker-compose up -d
+docker-compose exec app bash -c "export LLM_PROVIDER=openai OPENAI_API_KEY=sk-..."
+
+# Or create a .env file
+echo "LLM_PROVIDER=openai" >> .env
+echo "OPENAI_API_KEY=sk-..." >> .env
+docker-compose up -d
+```
+
+### GPU Support for Ollama
+
+For GPU-accelerated inference, uncomment the GPU section in `docker-compose.yml`:
+
+```yaml
+ollama:
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: 1
+            capabilities: [gpu]
+```
+
+Requires [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
 
 ---
 

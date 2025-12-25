@@ -1,0 +1,54 @@
+# Policy-to-Rules Generator - Development Docker Compose
+# 
+# This override file is for local development with hot-reload.
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# Or set as default:
+#   export COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml
+#   docker-compose up -d
+
+version: '3.8'
+
+services:
+  # ===========================================================================
+  # Application (Development mode with volume mount)
+  # ===========================================================================
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    volumes:
+      # Mount source code for hot-reload
+      - .:/app
+      # Don't mount these directories
+      - /app/__pycache__
+      - /app/.pytest_cache
+    environment:
+      APP_ENV: development
+      DEBUG: "true"
+      LOG_LEVEL: DEBUG
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  # ===========================================================================
+  # pgAdmin (Database management UI)
+  # ===========================================================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: policy-rules-pgadmin
+    ports:
+      - "5050:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@local.dev
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    networks:
+      - policy-rules-network
+
+volumes:
+  pgadmin_data:
+    driver: local
+
