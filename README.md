@@ -118,6 +118,91 @@ pytest tests/ -v --cov=. --cov-report=html
 
 ---
 
+## Docker Deployment
+
+### Quick Start with Docker (Ollama - Recommended)
+
+The easiest way to get started is using Docker Compose with Ollama:
+
+```bash
+# Start all services (includes Ollama, PostgreSQL, MinIO, Redis, ClamAV)
+docker-compose -f docker-compose.ollama.yml up -d
+
+# View logs
+docker-compose -f docker-compose.ollama.yml logs -f
+
+# Initialize database
+docker-compose -f docker-compose.ollama.yml exec app python run_migrations.py
+docker-compose -f docker-compose.ollama.yml exec app python create_vector_table.py
+
+# Access API
+curl http://localhost:8000/api/v1/health
+```
+
+### Docker Setup Options
+
+| Setup | Dockerfile | Compose File | Best For |
+|-------|------------|--------------|----------|
+| **Ollama** (Default) | `Dockerfile.ollama` | `docker-compose.ollama.yml` | Development, small-medium production |
+| **vLLM** | `Dockerfile.vllm` | `docker-compose.vllm.yml` | High-performance production |
+| **Development** | `Dockerfile.dev` | `docker-compose.yml` | Local development |
+
+### Using vLLM Setup
+
+If you have a vLLM server running separately:
+
+```bash
+# Start application stack (vLLM server runs separately)
+docker-compose -f docker-compose.vllm.yml up -d
+
+# Configure vLLM URL in .env
+VLLM_API_URL=http://your-vllm-server:8080/v1
+```
+
+### Docker Compose Files
+
+- **`docker-compose.ollama.yml`**: Full stack with Ollama LLM provider
+- **`docker-compose.vllm.yml`**: Application stack (vLLM server runs separately)
+- **`docker-compose.yml`**: Original compose file (uses Ollama by default)
+
+### Dockerfiles
+
+- **`Dockerfile`**: Base Dockerfile (uses Ollama, same as Dockerfile.ollama)
+- **`Dockerfile.ollama`**: Optimized for Ollama deployments
+- **`Dockerfile.vllm`**: Optimized for vLLM deployments
+- **`Dockerfile.dev`**: Development Dockerfile with hot-reload
+
+---
+
+## Deployment Guides
+
+For detailed deployment instructions, see:
+
+### On-Premise Deployment
+
+- **[Ollama Setup](docs/deployment/on-premise-ollama.md)** - Deploy with Ollama (recommended for most users)
+- **[vLLM Setup](docs/deployment/on-premise-vllm.md)** - Deploy with vLLM for high performance
+
+### Cloud Deployment
+
+- **[Cloud Deployment Guide](docs/deployment/cloud.md)** - AWS, Azure, GCP, Kubernetes
+
+### Quick Reference
+
+| Deployment Type | Guide | Complexity | Performance |
+|----------------|-------|------------|-------------|
+| **Local Development** | [Quick Start](#quick-start) | Easy | Low |
+| **Docker (Ollama)** | [Docker Deployment](#docker-deployment) | Easy | Medium |
+| **Docker (vLLM)** | [vLLM Setup](docs/deployment/on-premise-vllm.md) | Medium | High |
+| **On-Premise (Ollama)** | [On-Premise Ollama](docs/deployment/on-premise-ollama.md) | Medium | Medium |
+| **On-Premise (vLLM)** | [On-Premise vLLM](docs/deployment/on-premise-vllm.md) | Hard | High |
+| **AWS** | [Cloud Deployment](docs/deployment/cloud.md#aws-deployment) | Medium | High |
+| **Azure** | [Cloud Deployment](docs/deployment/cloud.md#azure-deployment) | Medium | High |
+| **GCP** | [Cloud Deployment](docs/deployment/cloud.md#google-cloud-platform) | Medium | High |
+| **Kubernetes** | [Cloud Deployment](docs/deployment/cloud.md#kubernetes-deployment) | Hard | High |
+
+---
+
 ## Environment Setup
 
 Create a `.env` file in the project root by copying `env.example`:

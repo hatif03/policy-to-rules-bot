@@ -45,7 +45,7 @@ services:
   app:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.ollama  # Default to Ollama setup
     container_name: policy-rules-app
     ports:
       - "8000:8000"

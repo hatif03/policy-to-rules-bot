@@ -1,25 +1,14 @@
-# Policy-to-Rules Generator - Ollama Service (Optional)
+# Policy-to-Rules Generator - Docker Compose (Ollama Setup)
+# Full stack deployment with Ollama as the LLM provider
 # 
-# Use this file if you want to run Ollama locally in Docker.
-# Usage: docker-compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
-#
-# Then set in your .env:
-#   LLM_PROVIDER=ollama
-#   OLLAMA_API_URL=http://ollama:11434
+# Usage:
+#   docker-compose -f docker-compose.ollama.yml up -d
+#   docker-compose -f docker-compose.ollama.yml logs -f
+#   docker-compose -f docker-compose.ollama.yml down
 
 services:
-  # Override app to depend on ollama
-  app:
-    environment:
-      LLM_PROVIDER: ollama
-      OLLAMA_API_URL: http://ollama:11434
-      OLLAMA_MODEL_NAME: ${OLLAMA_MODEL_NAME:-llama3.1:8b}
-    depends_on:
-      ollama:
-        condition: service_healthy
-
   # ===========================================================================
-  # Ollama (Local LLM)
+  # Ollama (Local LLM Provider)
   # ===========================================================================
   ollama:
     image: ollama/ollama:latest
@@ -28,7 +17,9 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
-    # Uncomment for GPU support (requires nvidia-docker)
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    # GPU support (uncomment if you have NVIDIA GPU)
     # deploy:
     #   resources:
     #     reservations:
@@ -36,34 +27,222 @@ services:
     #         - driver: nvidia
     #           count: 1
     #           capabilities: [gpu]
+    # Pull model on startup
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        ollama serve &
+        sleep 10
+        echo "Checking for model..."
+        MODEL_NAME="${OLLAMA_MODEL_NAME:-mistral:7b}"
+        if ! ollama list | grep -q "$MODEL_NAME"; then
+          echo "Pulling model $MODEL_NAME (this may take several minutes)..."
+          ollama pull "$MODEL_NAME"
+          echo "Model downloaded successfully!"
+        else
+          echo "Model already exists"
+        fi
+        echo "Ollama is ready!"
+        wait
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      test: ["CMD", "sh", "-c", "ollama list | grep -q '${OLLAMA_MODEL_NAME:-mistral:7b}' && nc -z localhost 11434"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s  # Allow time for model download on first run
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Application
+  # ===========================================================================
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.ollama
+    container_name: policy-rules-app
+    ports:
+      - "8000:8000"
+    environment:
+      # Application
+      APP_NAME: policy-to-rules-generator
+      APP_ENV: production
+      DEBUG: "false"
+      LOG_LEVEL: INFO
+      
+      # Database
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: policy_rules_db
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-postgres}
+      
+      # MinIO Storage
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_SECURE: "false"
+      
+      # Security
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      PII_DETECTION_ENABLED: "false"
+      
+      # LLM Provider - Ollama
+      LLM_PROVIDER: ollama
+      OLLAMA_API_URL: http://ollama:11434
+      OLLAMA_MODEL_NAME: ${OLLAMA_MODEL_NAME:-mistral:7b}
+      
+      # Redis (optional caching)
+      REDIS_ENABLED: "true"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/live"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 40s
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+  # ===========================================================================
+  # PostgreSQL with pgvector
+  # ===========================================================================
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: policy-rules-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: policy_rules_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d policy_rules_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
       start_period: 10s
     networks:
       - policy-rules-network
     restart: unless-stopped
 
-  # Ollama model setup (pull model on startup)
-  ollama-setup:
-    image: curlimages/curl:latest
-    container_name: policy-rules-ollama-setup
+  # ===========================================================================
+  # MinIO (S3-compatible storage)
+  # ===========================================================================
+  minio:
+    image: minio/minio:latest
+    container_name: policy-rules-minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"   # API
+      - "9001:9001"   # Console
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+  # MinIO setup (create buckets on startup)
+  minio-setup:
+    image: minio/mc:latest
+    container_name: policy-rules-minio-setup
     depends_on:
-      ollama:
+      minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
-      echo 'Pulling Ollama model (this may take a while)...';
-      curl -X POST http://ollama:11434/api/pull -d '{\"name\": \"llama3.1:8b\"}';
-      echo 'Model pulled successfully';
+      mc alias set myminio http://minio:9000 ${MINIO_ACCESS_KEY:-minioadmin} ${MINIO_SECRET_KEY:-minioadmin};
+      mc mb myminio/documents --ignore-existing;
+      mc mb myminio/artifacts --ignore-existing;
+      mc mb myminio/temp --ignore-existing;
+      echo 'MinIO buckets created successfully';
       exit 0;
       "
     networks:
       - policy-rules-network
 
+  # ===========================================================================
+  # Redis (Caching)
+  # ===========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: policy-rules-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+  # ===========================================================================
+  # ClamAV (Malware Scanning)
+  # ===========================================================================
+  clamav:
+    image: clamav/clamav:latest
+    container_name: policy-rules-clamav
+    ports:
+      - "3310:3310"
+    volumes:
+      - clamav_data:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdscan", "--version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s  # ClamAV takes time to download signatures
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+# ===========================================================================
+# Networks
+# ===========================================================================
+networks:
+  policy-rules-network:
+    driver: bridge
+
+# ===========================================================================
+# Volumes
+# ===========================================================================
 volumes:
+  postgres_data:
+    driver: local
+  minio_data:
+    driver: local
+  redis_data:
+    driver: local
+  clamav_data:
+    driver: local
   ollama_data:
     driver: local
-

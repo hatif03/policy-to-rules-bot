@@ -1,5 +1,7 @@
 # Policy-to-Rules Generator Backend
 # Multi-stage build for optimized image size
+# This is the base Dockerfile - uses Ollama as default LLM provider
+# For vLLM setup, use Dockerfile.vllm instead
 
 # ==============================================================================
 # Stage 1: Builder
