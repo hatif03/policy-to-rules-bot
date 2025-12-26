@@ -8,7 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,9 +22,11 @@ from models.document import (
     DocumentListResponse,
     DocumentResponse,
     DocumentUploadResponse,
+    DocumentProcessResponse,
 )
 from services.security import SecurityScanner, get_security_scanner
 from services.storage import get_minio_client
+from services.document.processor import process_document_task
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 logger = get_logger(__name__)
@@ -101,6 +103,8 @@ def get_content_type(format: DocumentFormat) -> str:
 async def upload_document(
     file: Annotated[UploadFile, File(description="Document file to upload")],
     db: Annotated[AsyncSession, Depends(get_db_session)],
+    background_tasks: BackgroundTasks,
+    auto_process: Annotated[bool, Query(description="Automatically process document after upload")] = True,
 ) -> DocumentUploadResponse:
     """
     Upload a new document for processing.
@@ -142,7 +146,7 @@ async def upload_document(
             content=content,
             filename=file.filename,
             scan_malware=True,
-            scan_pii=True,  # PII detection enabled
+            scan_pii=settings.pii_detection_enabled,  # Use setting from config
         )
 
         if not scan_result.passed:
@@ -223,6 +227,17 @@ async def upload_document(
         size=file_size,
     )
 
+    # Trigger automatic processing if requested
+    if auto_process:
+        background_tasks.add_task(process_document_task, str(document.id))
+        message = "Document uploaded successfully. Automatic processing has been triggered."
+        logger.info(
+            "Background processing triggered",
+            document_id=str(document.id),
+        )
+    else:
+        message = "Document uploaded successfully. Use POST /documents/{id}/process to start processing."
+
     return DocumentUploadResponse(
         id=document.id,
         filename=document.filename,
@@ -231,7 +246,7 @@ async def upload_document(
         status=document.status,
         file_size=document.file_size,
         content_hash=document.content_hash,
-        message="Document uploaded successfully. Processing will begin shortly.",
+        message=message,
     )
 
 
@@ -305,7 +320,25 @@ async def get_document(
     if document is None:
         raise NotFoundException(resource="Document", resource_id=str(document_id))
 
-    return DocumentDetailResponse.model_validate(document)
+    # Convert document to dict and handle metadata properly
+    doc_dict = {
+        "id": document.id,
+        "filename": document.filename,
+        "original_filename": document.original_filename,
+        "format": document.format,
+        "status": document.status,
+        "file_size": document.file_size,
+        "content_hash": document.content_hash,
+        "storage_path": document.storage_path,
+        "page_count": document.page_count,
+        "error_message": document.error_message,
+        "uploaded_by": document.uploaded_by,
+        "created_at": document.created_at,
+        "updated_at": document.updated_at,
+        "metadata": document.metadata_ if document.metadata_ else None,
+    }
+    
+    return DocumentDetailResponse.model_validate(doc_dict)
 
 
 @router.get(
@@ -361,6 +394,85 @@ async def download_document(
         filename=document.original_filename,
         content_type=get_content_type(document.format),
     )
+
+
+@router.post(
+    "/{document_id}/process",
+    response_model=DocumentProcessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Process Document",
+    description="Trigger document processing (parsing, chunking, embedding, rule extraction).",
+)
+async def process_document(
+    document_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    background: Annotated[bool, Query(description="Run processing in background")] = False,
+) -> DocumentProcessResponse:
+    """
+    Trigger document processing pipeline.
+    
+    This endpoint starts the full document processing pipeline:
+    1. Parse document (extract text, tables, structure)
+    2. Chunk document (semantic chunking with overlap)
+    3. Generate embeddings (store in pgvector)
+    4. Extract rules (using LLM)
+    
+    Can be run synchronously (wait for result) or in background.
+    """
+    # Verify document exists
+    result = await db.execute(select(Document).where(Document.id == document_id))
+    document = result.scalar_one_or_none()
+
+    if document is None:
+        raise NotFoundException(resource="Document", resource_id=str(document_id))
+
+    # Check if already processed
+    if document.status in [DocumentStatus.PARSING, DocumentStatus.EXTRACTING]:
+        return DocumentProcessResponse(
+            document_id=str(document_id),
+            success=False,
+            status=document.status.value,
+            message="Document is already being processed.",
+        )
+
+    logger.info(
+        "Processing document",
+        document_id=str(document_id),
+        background=background,
+    )
+
+    if background:
+        # Run in background
+        from fastapi import BackgroundTasks
+        from services.document.processor import process_document_task
+        import asyncio
+        
+        # Create background task
+        asyncio.create_task(process_document_task(str(document_id)))
+        
+        return DocumentProcessResponse(
+            document_id=str(document_id),
+            success=True,
+            status=document.status.value,
+            message="Document processing started in background. Check document status for progress.",
+        )
+    else:
+        # Run synchronously
+        from services.document.processor import get_document_processor
+        
+        processor = get_document_processor()
+        result = await processor.process_document(str(document_id))
+        
+        return DocumentProcessResponse(
+            document_id=result["document_id"],
+            success=result["success"],
+            status=result["status"],
+            chunks_created=result["chunks_created"],
+            embeddings_stored=result["embeddings_stored"],
+            rules_extracted=result["rules_extracted"],
+            error=result["error"],
+            message="Document processing completed." if result["success"] else f"Processing failed: {result['error']}",
+        )
 
 
 @router.delete(

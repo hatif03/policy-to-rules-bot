@@ -103,3 +103,6 @@ alembic/versions/*.pyc
 # ================================
 secrets/
 credentials.json
+
+
+sample/

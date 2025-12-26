@@ -2,6 +2,7 @@
 Google Gemini provider.
 """
 
+import asyncio
 import json
 from typing import Any, AsyncIterator
 
@@ -102,59 +103,96 @@ class GeminiProvider(LLMProvider):
 
         url = f"{self._base_url}/models/{self._model_name}:generateContent?key={self._api_key}"
 
-        try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(
-                    url,
-                    json=payload,
-                    headers={"Content-Type": "application/json"},
+        # Retry logic for rate limiting
+        max_retries = 3
+        retry_delay = 1.0
+        data = None
+        
+        for attempt in range(max_retries):
+            try:
+                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                    response = await client.post(
+                        url,
+                        json=payload,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    
+                    # Handle rate limiting with exponential backoff
+                    if response.status_code == 429:
+                        if attempt < max_retries - 1:
+                            wait_time = retry_delay * (2 ** attempt)
+                            logger.warning(
+                                "Rate limited, retrying",
+                                attempt=attempt + 1,
+                                wait_seconds=wait_time,
+                            )
+                            await asyncio.sleep(wait_time)
+                            continue
+                        else:
+                            response.raise_for_status()
+                    
+                    response.raise_for_status()
+                    data = response.json()
+                    break
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 429 and attempt < max_retries - 1:
+                    wait_time = retry_delay * (2 ** attempt)
+                    logger.warning(
+                        "Rate limited, retrying",
+                        attempt=attempt + 1,
+                        wait_seconds=wait_time,
+                    )
+                    await asyncio.sleep(wait_time)
+                    continue
+                logger.error(
+                    "Gemini API error",
+                    status_code=e.response.status_code,
+                    error=str(e),
                 )
-                response.raise_for_status()
-                data = response.json()
+                raise
+            except Exception as e:
+                if attempt == max_retries - 1:
+                    logger.exception("Gemini completion failed", error=str(e))
+                    raise
+                wait_time = retry_delay * (2 ** attempt)
+                await asyncio.sleep(wait_time)
+                continue
 
-            # Parse Gemini response
-            candidates = data.get("candidates", [])
-            if not candidates:
-                raise ValueError("No candidates in Gemini response")
-            
-            content = ""
-            parts = candidates[0].get("content", {}).get("parts", [])
-            for part in parts:
-                if "text" in part:
-                    content += part["text"]
+        if data is None:
+            raise ValueError("Failed to get response from Gemini after retries")
 
-            # Token usage
-            usage_metadata = data.get("usageMetadata", {})
-            
-            logger.debug(
-                "Gemini completion generated",
-                model=self._model_name,
-                input_tokens=usage_metadata.get("promptTokenCount"),
-                output_tokens=usage_metadata.get("candidatesTokenCount"),
-            )
+        # Parse Gemini response
+        candidates = data.get("candidates", [])
+        if not candidates:
+            raise ValueError("No candidates in Gemini response")
+        
+        content = ""
+        parts = candidates[0].get("content", {}).get("parts", [])
+        for part in parts:
+            if "text" in part:
+                content += part["text"]
 
-            return LLMResponse(
-                content=content,
-                model=self._model_name,
-                usage={
-                    "prompt_tokens": usage_metadata.get("promptTokenCount", 0),
-                    "completion_tokens": usage_metadata.get("candidatesTokenCount", 0),
-                    "total_tokens": usage_metadata.get("totalTokenCount", 0),
-                },
-                finish_reason=candidates[0].get("finishReason"),
-                raw_response=data,
-            )
+        # Token usage
+        usage_metadata = data.get("usageMetadata", {})
+        
+        logger.debug(
+            "Gemini completion generated",
+            model=self._model_name,
+            input_tokens=usage_metadata.get("promptTokenCount"),
+            output_tokens=usage_metadata.get("candidatesTokenCount"),
+        )
 
-        except httpx.HTTPStatusError as e:
-            logger.error(
-                "Gemini API error",
-                status_code=e.response.status_code,
-                error=str(e),
-            )
-            raise
-        except Exception as e:
-            logger.exception("Gemini completion failed", error=str(e))
-            raise
+        return LLMResponse(
+            content=content,
+            model=self._model_name,
+            usage={
+                "prompt_tokens": usage_metadata.get("promptTokenCount", 0),
+                "completion_tokens": usage_metadata.get("candidatesTokenCount", 0),
+                "total_tokens": usage_metadata.get("totalTokenCount", 0),
+            },
+            finish_reason=candidates[0].get("finishReason"),
+            raw_response=data,
+        )
 
     async def stream(
         self,

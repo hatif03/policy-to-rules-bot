@@ -141,7 +141,9 @@ class BaseOpenAICompatibleProvider(LLMProvider):
         stop: list[str] | None = None,
         **kwargs: Any,
     ) -> LLMResponse:
-        """Generate a completion."""
+        """Generate a completion with automatic retry for rate limits."""
+        from services.llm.utils.retry import retry_with_backoff
+        
         payload = self._build_payload(
             messages=messages,
             temperature=temperature,
@@ -151,7 +153,8 @@ class BaseOpenAICompatibleProvider(LLMProvider):
             **kwargs,
         )
 
-        try:
+        async def _make_request() -> LLMResponse:
+            """Inner function for retry logic."""
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 response = await client.post(
                     self._get_chat_endpoint(),
@@ -173,12 +176,46 @@ class BaseOpenAICompatibleProvider(LLMProvider):
 
             return result
 
+        try:
+            # Use retry logic for rate limits and transient errors
+            result = await retry_with_backoff(
+                _make_request,
+                max_retries=3,
+                initial_delay=2.0,
+                max_delay=60.0,
+                retryable_status_codes={429, 503, 502, 500},
+            )
+            return result
+
         except httpx.HTTPStatusError as e:
+            # Log the actual error response body for debugging
+            try:
+                error_body = e.response.text
+            except Exception:
+                error_body = "Could not read error body"
+            
+            status_code = e.response.status_code
             logger.error(
                 f"{self.provider_name} API error",
-                status_code=e.response.status_code,
+                status_code=status_code,
                 error=str(e),
+                response_body=error_body[:500],  # Limit response body length
             )
+            
+            # Provide helpful hints for common errors
+            if status_code == 429:
+                logger.error(
+                    "Rate limit exceeded",
+                    provider=self.provider_name,
+                    hint="Consider using a local LLM provider (Ollama/vLLM) to avoid rate limits",
+                )
+            elif status_code == 401:
+                logger.error(
+                    "Authentication failed",
+                    provider=self.provider_name,
+                    hint="Check API key configuration",
+                )
+            
             raise
         except Exception as e:
             logger.exception(f"{self.provider_name} completion failed", error=str(e))

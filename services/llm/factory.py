@@ -247,3 +247,21 @@ async def check_llm_health() -> tuple[bool, str | None]:
             return False, f"LLM provider ({settings.llm_provider}) not responding"
     except Exception as e:
         return False, str(e)
+
+
+def create_llm_provider(
+    provider_type: ProviderType | None = None,
+    **kwargs,
+) -> LLMProvider:
+    """
+    Alias for get_llm_provider() for backward compatibility.
+    Creates a new LLM provider instance.
+
+    Args:
+        provider_type: Provider type (defaults to settings)
+        **kwargs: Provider-specific configuration
+
+    Returns:
+        LLMProvider instance
+    """
+    return get_llm_provider(provider_type=provider_type, force_new=True, **kwargs)

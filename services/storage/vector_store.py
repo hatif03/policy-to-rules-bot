@@ -60,12 +60,27 @@ class VectorStore:
             content: Original text content
             metadata: Optional metadata
         """
-        # Format embedding as pgvector array
+        import json
+        from sqlalchemy import bindparam
+        
+        # Format embedding as pgvector array string (safe - only contains numbers and commas)
         embedding_str = f"[{','.join(str(x) for x in embedding)}]"
+        
+        # Format metadata as JSON string
+        metadata_json = json.dumps(metadata or {})
 
+        # Use raw SQL with bindparam for proper type handling
+        # For pgvector, we need to cast the string to vector type
         query = text("""
             INSERT INTO chunk_embeddings (id, document_id, chunk_id, embedding, content, metadata)
-            VALUES (:id, :document_id, :chunk_id, :embedding::vector, :content, :metadata)
+            VALUES (
+                gen_random_uuid(), 
+                :document_id, 
+                :chunk_id, 
+                CAST(:embedding AS vector), 
+                :content, 
+                CAST(:metadata AS jsonb)
+            )
             ON CONFLICT (chunk_id) DO UPDATE SET
                 embedding = EXCLUDED.embedding,
                 content = EXCLUDED.content,
@@ -76,12 +91,11 @@ class VectorStore:
         await session.execute(
             query,
             {
-                "id": str(uuid.uuid4()),
                 "document_id": document_id,
                 "chunk_id": chunk_id,
                 "embedding": embedding_str,
                 "content": content,
-                "metadata": metadata or {},
+                "metadata": metadata_json,
             },
         )
 

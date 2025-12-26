@@ -83,11 +83,23 @@ class SimpleRuleExtractor:
         ]
 
         try:
-            # Call LLM
-            response = await self.llm.complete(
-                messages=messages,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
+            # Call LLM with retry logic for rate limits
+            from services.llm.utils.retry import retry_with_backoff
+            
+            async def call_llm():
+                return await self.llm.complete(
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                )
+            
+            # Retry with exponential backoff for rate limits and transient errors
+            response = await retry_with_backoff(
+                call_llm,
+                max_retries=3,
+                initial_delay=2.0,
+                max_delay=60.0,
+                retryable_status_codes={429, 503, 502, 500},
             )
 
             self._total_tokens += response.total_tokens
@@ -101,12 +113,35 @@ class SimpleRuleExtractor:
                 rule_count=len(rules),
                 tokens=response.total_tokens,
                 elapsed_ms=round(self._last_processing_time, 2),
+                text_length=len(text),
             )
 
             return rules
 
         except Exception as e:
-            logger.exception("Rule extraction failed", error=str(e))
+            error_type = type(e).__name__
+            error_msg = str(e)
+            
+            # Enhanced error logging
+            logger.error(
+                "Rule extraction failed",
+                error=error_msg,
+                error_type=error_type,
+                text_length=len(text),
+                text_preview=text[:200] if text else "<empty>",
+                has_source_anchor=source_anchor is not None,
+            )
+            
+            # Log specific rate limit information
+            if hasattr(e, 'response') and hasattr(e.response, 'status_code'):
+                status_code = e.response.status_code
+                if status_code == 429:
+                    logger.error(
+                        "Rate limit exceeded during rule extraction",
+                        status_code=status_code,
+                        hint="Consider using a local LLM provider (Ollama/vLLM) to avoid rate limits",
+                    )
+            
             return []
 
     async def extract_from_chunk(
@@ -147,19 +182,76 @@ class SimpleRuleExtractor:
         Returns:
             All extracted rules with deduplication
         """
+        if not chunks:
+            logger.warning("No chunks provided for rule extraction")
+            return []
+        
+        logger.info(
+            "Starting rule extraction from chunks",
+            total_chunks=len(chunks),
+            chunk_types=[chunk.chunk_type for chunk in chunks[:5]],
+        )
+        
         all_rules: list[ExtractedRuleBase] = []
         seen_names: set[str] = set()
+        successful_chunks = 0
+        failed_chunks = 0
 
-        for chunk in chunks:
-            rules = await self.extract_from_chunk(chunk)
+        for i, chunk in enumerate(chunks, 1):
+            logger.debug(
+                "Processing chunk for rule extraction",
+                chunk_index=i,
+                total_chunks=len(chunks),
+                chunk_type=chunk.chunk_type,
+                chunk_length=len(chunk.content),
+                chunk_preview=chunk.content[:100] + "..." if len(chunk.content) > 100 else chunk.content,
+            )
+            
+            try:
+                rules = await self.extract_from_chunk(chunk)
+                successful_chunks += 1
 
-            # Basic deduplication by name
-            for rule in rules:
-                if rule.name not in seen_names:
-                    all_rules.append(rule)
-                    seen_names.add(rule.name)
+                # Basic deduplication by name
+                new_rules = 0
+                for rule in rules:
+                    if rule.name not in seen_names:
+                        all_rules.append(rule)
+                        seen_names.add(rule.name)
+                        new_rules += 1
+                    else:
+                        logger.debug(f"Skipping duplicate rule: {rule.name}")
+
+                if new_rules > 0:
+                    logger.info(
+                        "Chunk processed successfully",
+                        chunk_index=i,
+                        rules_extracted=new_rules,
+                        total_rules_so_far=len(all_rules),
+                    )
                 else:
-                    logger.debug(f"Skipping duplicate rule: {rule.name}")
+                    logger.debug(
+                        "No new rules extracted from chunk",
+                        chunk_index=i,
+                    )
+                    
+            except Exception as e:
+                failed_chunks += 1
+                logger.error(
+                    "Failed to extract rules from chunk",
+                    chunk_index=i,
+                    error=str(e),
+                    error_type=type(e).__name__,
+                )
+                continue
+
+        logger.info(
+            "Rule extraction from chunks completed",
+            total_chunks=len(chunks),
+            successful_chunks=successful_chunks,
+            failed_chunks=failed_chunks,
+            total_rules_extracted=len(all_rules),
+            unique_rule_names=list(seen_names)[:10],  # Show first 10 rule names
+        )
 
         return all_rules
 
@@ -191,7 +283,12 @@ class SimpleRuleExtractor:
         try:
             data = json.loads(response)
         except json.JSONDecodeError as e:
-            logger.warning("Failed to parse LLM response as JSON", error=str(e))
+            # Log the actual response for debugging
+            logger.warning(
+                "Failed to parse LLM response as JSON",
+                error=str(e),
+                response_preview=response[:500] if response else "<empty>",
+            )
             return []
 
         rules_data = data.get("rules", [])

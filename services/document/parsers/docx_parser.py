@@ -114,18 +114,23 @@ class DOCXParser(BaseParser):
             # Extract metadata
             metadata = self._extract_metadata(doc)
 
+            # Estimate page count based on word count (average ~250-300 words per page)
+            # This is an approximation since DOCX doesn't have fixed pages
+            estimated_pages = max(1, word_count // 275) if word_count > 0 else 0
+
             logger.info(
                 "DOCX parsed successfully",
                 elements=len(elements),
                 tables=len(tables),
                 words=word_count,
+                estimated_pages=estimated_pages,
             )
 
             return ParsedDocument(
                 elements=elements,
                 tables=tables,
                 metadata=metadata,
-                page_count=0,  # DOCX doesn't have fixed pages
+                page_count=estimated_pages,
                 word_count=word_count,
                 raw_text=raw_text,
             )
