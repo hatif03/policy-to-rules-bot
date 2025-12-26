@@ -339,7 +339,7 @@ class DocumentProcessor:
             logger.info(
                 "Starting rule extraction",
                 total_chunks=len(chunks),
-                llm_provider=llm.provider_name() if hasattr(llm, 'provider_name') else 'unknown',
+                llm_provider=llm.provider_name if hasattr(llm, 'provider_name') else 'unknown',
             )
             
             extractor = SimpleRuleExtractor(llm)
