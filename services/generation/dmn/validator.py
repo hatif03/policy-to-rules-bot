@@ -57,6 +57,14 @@ class DMNValidator:
             dec_errors, dec_warnings = self._validate_decision(decision, model)
             errors.extend(dec_errors)
             warnings.extend(dec_warnings)
+            
+            # Enhanced validation: unreachable rules and overlapping policies
+            if decision.decision_logic:
+                unreachable_warnings = self._detect_unreachable_rules(decision.decision_logic)
+                warnings.extend(unreachable_warnings)
+                
+                overlap_warnings = self._detect_overlapping_policies(decision.decision_logic)
+                warnings.extend(overlap_warnings)
 
         return DMNValidationResult(
             is_valid=len(errors) == 0,
@@ -311,6 +319,143 @@ class DMNValidator:
                     )
 
         return warnings
+
+    def _detect_unreachable_rules(
+        self,
+        dt: DMNDecisionTable,
+    ) -> list[DMNValidationError]:
+        """
+        Detect unreachable rules in a decision table.
+        
+        A rule is unreachable if all previous rules with higher priority
+        cover all possible input combinations that this rule could match.
+        """
+        warnings = []
+        
+        if dt.hit_policy != HitPolicy.FIRST and dt.hit_policy != HitPolicy.PRIORITY:
+            # Unreachable rules are mainly a concern for FIRST and PRIORITY policies
+            return warnings
+        
+        # For each rule, check if it's covered by previous rules
+        for i, rule in enumerate(dt.rules):
+            if i == 0:
+                continue  # First rule is always reachable
+            
+            # Check if this rule's conditions are completely covered by previous rules
+            is_unreachable = False
+            for prev_rule in dt.rules[:i]:
+                if self._rule_covers(prev_rule, rule, dt.input_clauses):
+                    is_unreachable = True
+                    break
+            
+            if is_unreachable:
+                warnings.append(
+                    DMNValidationError(
+                        error_type="unreachable_rule",
+                        message=f"Rule {i} may be unreachable due to higher priority rules covering its conditions",
+                        element_id=rule.id,
+                        element_type="rule",
+                    )
+                )
+        
+        return warnings
+
+    def _detect_overlapping_policies(
+        self,
+        dt: DMNDecisionTable,
+    ) -> list[DMNValidationError]:
+        """
+        Detect overlapping rules that may cause ambiguity.
+        
+        Overlapping rules are those that can match the same input combination
+        but have different outputs.
+        """
+        warnings = []
+        
+        if dt.hit_policy == HitPolicy.UNIQUE:
+            # For UNIQUE policy, overlapping rules are errors
+            for i, rule1 in enumerate(dt.rules):
+                for j, rule2 in enumerate(dt.rules[i+1:], start=i+1):
+                    if self._rules_overlap(rule1, rule2, dt.input_clauses):
+                        # Check if outputs differ
+                        if rule1.output_entries != rule2.output_entries:
+                            warnings.append(
+                                DMNValidationError(
+                                    error_type="overlapping_rules",
+                                    message=f"Rules {i} and {j} overlap with different outputs, violating UNIQUE policy",
+                                    element_id=dt.id,
+                                    element_type="decisionTable",
+                                )
+                            )
+        elif dt.hit_policy == HitPolicy.ANY:
+            # For ANY policy, overlapping rules must have same output
+            for i, rule1 in enumerate(dt.rules):
+                for j, rule2 in enumerate(dt.rules[i+1:], start=i+1):
+                    if self._rules_overlap(rule1, rule2, dt.input_clauses):
+                        if rule1.output_entries != rule2.output_entries:
+                            warnings.append(
+                                DMNValidationError(
+                                    error_type="overlapping_rules",
+                                    message=f"Rules {i} and {j} overlap with different outputs, violating ANY policy",
+                                    element_id=dt.id,
+                                    element_type="decisionTable",
+                                )
+                            )
+        
+        return warnings
+
+    def _rule_covers(
+        self,
+        covering_rule: DMNRule,
+        covered_rule: DMNRule,
+        input_clauses: list[Any],
+    ) -> bool:
+        """
+        Check if covering_rule completely covers covered_rule's conditions.
+        
+        This is a simplified check - full coverage analysis would require
+        FEEL expression evaluation.
+        """
+        # If covering rule has all "-" (any value), it covers everything
+        if all(entry == "-" for entry in covering_rule.input_entries):
+            return True
+        
+        # Check if all non-"-" entries in covered_rule match covering_rule
+        for i, (covered_entry, covering_entry) in enumerate(
+            zip(covered_rule.input_entries, covering_rule.input_entries)
+        ):
+            if covered_entry != "-":
+                # If covering rule has "-" for this input, it doesn't cover
+                if covering_entry == "-":
+                    return False
+                # If entries are different, covering rule doesn't cover
+                if covered_entry != covering_entry:
+                    return False
+        
+        return True
+
+    def _rules_overlap(
+        self,
+        rule1: DMNRule,
+        rule2: DMNRule,
+        input_clauses: list[Any],
+    ) -> bool:
+        """
+        Check if two rules can match the same input combination.
+        
+        Rules overlap if their input conditions can be satisfied simultaneously.
+        """
+        # Simplified overlap detection: rules overlap if all corresponding
+        # entries are compatible (both "-", or same value, or one is "-")
+        for entry1, entry2 in zip(rule1.input_entries, rule2.input_entries):
+            if entry1 == "-" or entry2 == "-":
+                # "-" matches anything, so these are compatible
+                continue
+            if entry1 != entry2:
+                # Different specific values don't overlap
+                return False
+        
+        return True
 
     def validate_xml(self, xml_content: str) -> DMNValidationResult:
         """

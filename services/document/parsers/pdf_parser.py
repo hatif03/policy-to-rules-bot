@@ -12,8 +12,10 @@ import pdfplumber
 from config import get_logger
 from services.document.parsers.base import (
     BaseParser,
+    CrossReference,
     DocumentElement,
     ElementType,
+    Footnote,
     ParsedDocument,
     SourceAnchor,
     TableData,
@@ -134,6 +136,12 @@ class PDFParser(BaseParser):
                 words=word_count,
             )
 
+            # Extract footnotes and cross-references
+            content.seek(0)
+            with pdfplumber.open(content) as pdf:
+                footnotes = self._extract_footnotes(pdf, elements)
+            cross_references = self._extract_cross_references(elements)
+
             return ParsedDocument(
                 elements=elements,
                 tables=tables,
@@ -141,6 +149,8 @@ class PDFParser(BaseParser):
                 page_count=page_count,
                 word_count=word_count,
                 raw_text=raw_text,
+                footnotes=footnotes,
+                cross_references=cross_references,
             )
 
         except Exception as e:

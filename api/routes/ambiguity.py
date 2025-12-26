@@ -6,11 +6,16 @@ from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, status
 
+from datetime import datetime
+
+from fastapi.responses import Response
+
 from config import get_logger
 from models.ambiguity import (
     AmbiguityDetection,
     AmbiguityResolution,
 )
+from services.reports.exporter import ReportExporter
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/ambiguity", tags=["ambiguity"])
@@ -219,5 +224,69 @@ async def resolve_ambiguity(request: ResolveAmbiguityRequest) -> ResolveAmbiguit
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Resolution failed: {str(e)}",
+        )
+
+
+class ExportAmbiguitiesRequest(BaseModel):
+    """Request to export ambiguities."""
+
+    ambiguities: list[AmbiguityDetection]
+    format: str = Field("csv", description="Export format: csv or pdf")
+    include_resolved: bool = Field(False, description="Include resolved ambiguities")
+
+
+@router.post(
+    "/export",
+    status_code=status.HTTP_200_OK,
+    summary="Export ambiguity report",
+    description="Export ambiguity detection report as CSV or PDF.",
+    response_class=Response,
+)
+async def export_ambiguities(request: ExportAmbiguitiesRequest) -> Response:
+    """Export ambiguities as CSV or PDF."""
+    logger.info(
+        "Ambiguity export request",
+        format=request.format,
+        count=len(request.ambiguities),
+    )
+
+    try:
+        exporter = ReportExporter()
+
+        if request.format.lower() == "csv":
+            content = exporter.export_ambiguity_csv(
+                ambiguities=request.ambiguities,
+                include_resolved=request.include_resolved,
+            )
+            return Response(
+                content=content,
+                media_type="text/csv",
+                headers={
+                    "Content-Disposition": f"attachment; filename=ambiguities_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+                },
+            )
+        elif request.format.lower() == "pdf":
+            pdf_bytes = exporter.export_ambiguity_pdf(
+                ambiguities=request.ambiguities,
+                include_resolved=request.include_resolved,
+            )
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={
+                    "Content-Disposition": f"attachment; filename=ambiguities_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                },
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported format: {request.format}. Use 'csv' or 'pdf'",
+            )
+
+    except Exception as e:
+        logger.exception("Ambiguity export failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Export failed: {str(e)}",
         )
 

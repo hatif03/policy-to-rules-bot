@@ -113,6 +113,24 @@ class TableData:
 
 
 @dataclass
+class Footnote:
+    """A footnote reference and content."""
+
+    reference: str  # e.g., "1", "*", "[1]"
+    content: str  # Footnote text
+    anchor: "SourceAnchor"  # Location in document
+
+
+@dataclass
+class CrossReference:
+    """A cross-reference to another part of the document."""
+
+    text: str  # Reference text (e.g., "see Section 2.1")
+    target: str | None  # Target section/chapter/page if identified
+    anchor: "SourceAnchor"  # Location in document
+
+
+@dataclass
 class ParsedDocument:
     """
     Result of parsing a document.
@@ -122,6 +140,8 @@ class ParsedDocument:
     elements: list[DocumentElement]
     tables: list[TableData]
     metadata: dict[str, Any] = field(default_factory=dict)
+    footnotes: list["Footnote"] = field(default_factory=list)
+    cross_references: list["CrossReference"] = field(default_factory=list)
     page_count: int = 0
     word_count: int = 0
     raw_text: str = ""

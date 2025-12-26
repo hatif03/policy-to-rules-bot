@@ -177,6 +177,59 @@ async def validate_dmn_model(request: ValidateDMNModelRequest) -> DMNValidationR
 
 
 @router.post(
+    "/dmn/import",
+    response_model=GenerateDMNResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Import DMN from XML",
+    description="Import and parse existing DMN XML file for round-trip editing.",
+)
+async def import_dmn_xml(request: ValidateDMNRequest) -> GenerateDMNResponse:
+    """Import DMN XML and convert to model."""
+    from services.generation.dmn.importer import DMNImporter
+    from services.generation.dmn.generator import DMNGenerator
+    from services.generation.dmn.validator import DMNValidator
+
+    logger.info(
+        "DMN import request",
+        xml_length=len(request.xml),
+    )
+
+    try:
+        importer = DMNImporter()
+        generator = DMNGenerator()
+        validator = DMNValidator()
+
+        # Parse XML into model
+        model = importer.parse_xml(request.xml)
+
+        # Generate XML from model (round-trip)
+        xml = generator.to_xml(model)
+
+        # Validate
+        validation = validator.validate(model)
+
+        logger.info(
+            "DMN imported",
+            model_id=model.id,
+            decisions=len(model.decisions),
+            is_valid=validation.is_valid,
+        )
+
+        return GenerateDMNResponse(
+            model=model,
+            xml=xml,
+            validation=validation,
+        )
+
+    except Exception as e:
+        logger.exception("DMN import failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"DMN import failed: {str(e)}",
+        )
+
+
+@router.post(
     "/dmn/xml",
     status_code=status.HTTP_200_OK,
     summary="Download DMN as XML file",
@@ -265,6 +318,12 @@ class ValidateDroolsRequest(BaseModel):
     """Request to validate DRL content."""
 
     drl_content: str = Field(..., min_length=10, description="DRL content to validate")
+
+
+class ImportDroolsRequest(BaseModel):
+    """Request to import DRL content."""
+
+    drl_content: str = Field(..., min_length=10, description="DRL content to import")
 
 
 @router.post(
@@ -380,6 +439,59 @@ async def generate_kjar(request: GenerateKJARRequest) -> GenerateKJARResponse:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"KJAR generation failed: {str(e)}",
+        )
+
+
+@router.post(
+    "/drools/import",
+    response_model=GenerateDroolsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Import Drools DRL",
+    description="Import and parse existing DRL file for round-trip editing.",
+)
+async def import_drools(request: ImportDroolsRequest) -> GenerateDroolsResponse:
+    """Import DRL content and convert to DRLFile."""
+    from services.generation.drools.importer import DroolsImporter
+    from services.generation.drools.generator import DroolsGenerator
+    from services.generation.drools.validator import DroolsValidator
+
+    logger.info(
+        "Drools import request",
+        drl_length=len(request.drl_content),
+    )
+
+    try:
+        importer = DroolsImporter()
+        generator = DroolsGenerator()
+        validator = DroolsValidator()
+
+        # Parse DRL into DRLFile
+        drl = importer.parse_drl(request.drl_content)
+
+        # Generate DRL string from model (round-trip)
+        drl_content = generator.to_drl_string(drl)
+
+        # Validate
+        validation = validator.validate(drl)
+
+        logger.info(
+            "Drools imported",
+            package=drl.package_name,
+            rules=len(drl.rules),
+            is_valid=validation.is_valid,
+        )
+
+        return GenerateDroolsResponse(
+            drl=drl,
+            drl_content=drl_content,
+            validation=validation,
+        )
+
+    except Exception as e:
+        logger.exception("Drools import failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Drools import failed: {str(e)}",
         )
 
 
