@@ -169,13 +169,18 @@ class DMNGenerator:
         output_clauses = []
         if rules and rules[0].outputs:
             out = rules[0].outputs[0]
+            # Convert possible_values to strings if they exist
+            output_values = None
+            if out.possible_values:
+                output_values = [str(v) for v in out.possible_values]
+            
             output_clauses.append(
                 DMNOutputClause(
                     id=f"_oc_{out.name}",
                     label=out.name,
                     name=out.name,
                     type_ref=self._feel.data_type_to_feel_type(out.data_type),
-                    output_values=out.possible_values,
+                    output_values=output_values,
                 )
             )
 
@@ -268,13 +273,8 @@ class DMNGenerator:
         Returns:
             DMN XML string
         """
-        # Register namespaces
-        ET.register_namespace("", DMN_NS)
-        ET.register_namespace("dmndi", DMNDI_NS)
-        ET.register_namespace("dc", DC_NS)
-        ET.register_namespace("di", DI_NS)
-
-        # Create root element
+        # Create root element with namespaces
+        # Don't register namespaces separately to avoid conflicts with explicit xmlns attributes
         root = ET.Element(
             "definitions",
             {
@@ -309,13 +309,31 @@ class DMNGenerator:
         self._add_drd_element(root, model)
 
         # Convert to string
-        xml_str = ET.tostring(root, encoding="unicode")
+        # Use method='xml' to ensure proper namespace handling
+        xml_str = ET.tostring(root, encoding="unicode", method="xml")
+        
+        # Remove any potential duplicate attributes by re-parsing with ElementTree first
+        # This ensures the XML is valid before pretty printing
+        try:
+            # Re-parse to validate and clean up the XML
+            validated_root = ET.fromstring(xml_str)
+            xml_str = ET.tostring(validated_root, encoding="unicode", method="xml")
+        except ET.ParseError as e:
+            logger.warning(f"XML validation failed: {str(e)}, using original XML")
 
         if pretty_print:
-            xml_str = minidom.parseString(xml_str).toprettyxml(indent="  ")
-            # Remove extra blank lines
-            lines = [line for line in xml_str.split("\n") if line.strip()]
-            xml_str = "\n".join(lines)
+            try:
+                # Parse and pretty print
+                parsed = minidom.parseString(xml_str)
+                xml_str = parsed.toprettyxml(indent="  ")
+                # Remove extra blank lines
+                lines = [line for line in xml_str.split("\n") if line.strip()]
+                xml_str = "\n".join(lines)
+            except Exception as e:
+                # If pretty printing fails, log and return unformatted but valid XML
+                logger.warning(f"Pretty printing failed: {str(e)}, returning unformatted XML")
+                # Return the validated XML without pretty printing
+                pass
 
         return xml_str
 

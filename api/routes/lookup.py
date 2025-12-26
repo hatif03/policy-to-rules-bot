@@ -4,7 +4,7 @@ API routes for CSV/Excel lookup table import.
 
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 
 from config import get_logger
@@ -41,10 +41,10 @@ class ImportLookupResponse(BaseModel):
 )
 async def import_csv_lookup(
     file: UploadFile = File(...),
-    input_columns: str = Field(..., description="Comma-separated input column names"),
-    output_columns: str = Field(..., description="Comma-separated output column names"),
-    rule_name_prefix: str = "LookupRule",
-    has_header: bool = True,
+    input_columns: str = Query(..., description="Comma-separated input column names"),
+    output_columns: str = Query(..., description="Comma-separated output column names"),
+    rule_name_prefix: str = Query("LookupRule", description="Prefix for generated rule names"),
+    has_header: bool = Query(True, description="Whether the file has a header row"),
 ) -> ImportLookupResponse:
     """Import CSV lookup table."""
     logger.info(
@@ -95,11 +95,11 @@ async def import_csv_lookup(
 )
 async def import_excel_lookup(
     file: UploadFile = File(...),
-    input_columns: str = Field(..., description="Comma-separated input column names"),
-    output_columns: str = Field(..., description="Comma-separated output column names"),
-    sheet_name: str | None = None,
-    rule_name_prefix: str = "LookupRule",
-    has_header: bool = True,
+    input_columns: str = Query(..., description="Comma-separated input column names"),
+    output_columns: str = Query(..., description="Comma-separated output column names"),
+    sheet_name: str | None = Query(None, description="Sheet name (uses first sheet if not specified)"),
+    rule_name_prefix: str = Query("LookupRule", description="Prefix for generated rule names"),
+    has_header: bool = Query(True, description="Whether the file has a header row"),
 ) -> ImportLookupResponse:
     """Import Excel lookup table."""
     logger.info(
