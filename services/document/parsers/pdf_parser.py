@@ -457,6 +457,70 @@ class PDFParser(BaseParser):
 
         return "\n\n".join(text_parts)
 
+    def _extract_footnotes(
+        self,
+        pdf: pdfplumber.PDF,
+        elements: list[DocumentElement],
+    ) -> list[Footnote]:
+        """
+        Extract footnotes from PDF.
+        
+        This is a simplified implementation. Full implementation would:
+        - Detect footnote markers in text (superscript numbers, asterisks, etc.)
+        - Find corresponding footnote text at bottom of pages
+        - Link them together
+        
+        For now, returns empty list as footnotes are not critical for rule extraction.
+        """
+        footnotes: list[Footnote] = []
+        
+        # TODO: Implement full footnote extraction
+        # This would involve:
+        # 1. Scanning text for footnote markers (e.g., "text¹", "text*", "text[1]")
+        # 2. Finding footnote text at page bottoms
+        # 3. Creating Footnote objects with references
+        
+        return footnotes
+
+    def _extract_cross_references(
+        self,
+        elements: list[DocumentElement],
+    ) -> list[CrossReference]:
+        """
+        Extract cross-references from document elements.
+        
+        Detects patterns like:
+        - "see Section 2.1"
+        - "refer to Chapter 3"
+        - "as shown in Table 1"
+        """
+        cross_refs: list[CrossReference] = []
+        
+        # Patterns for cross-references
+        patterns = [
+            r"(?:see|refer to|see also|as shown in|as defined in)\s+(?:Section|Chapter|Article|Part|Table|Figure)\s+[\d\.]+",
+            r"(?:Section|Chapter|Article|Part|Table|Figure)\s+[\d\.]+",
+            r"above|below|previously|earlier|later",
+        ]
+        
+        for element in elements:
+            if not element.content:
+                continue
+                
+            text = element.content
+            for pattern in patterns:
+                matches = re.finditer(pattern, text, re.IGNORECASE)
+                for match in matches:
+                    cross_refs.append(
+                        CrossReference(
+                            text=match.group(0),
+                            target=None,  # Could be enhanced to resolve actual targets
+                            anchor=element.anchor,
+                        )
+                    )
+        
+        return cross_refs
+
     def can_parse(self, content: bytes, filename: str | None = None) -> bool:
         """Check if content is a valid PDF."""
         # Check magic bytes

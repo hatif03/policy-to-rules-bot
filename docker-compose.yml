@@ -78,7 +78,8 @@ services:
       
       # LLM Provider - Using Ollama (local, no rate limits)
       # Options: vllm, ollama, openai, azure, bedrock, gemini, groq
-      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      # Force Ollama to avoid rate limits (override .env if set)
+      LLM_PROVIDER: ollama
       OLLAMA_API_URL: http://ollama:11434
       OLLAMA_MODEL_NAME: ${OLLAMA_MODEL_NAME:-mistral:7b}
       

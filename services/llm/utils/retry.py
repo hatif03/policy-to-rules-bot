@@ -74,7 +74,7 @@ async def retry_with_backoff(
                     should_retry = True
                     if status_code == 429:
                         retry_reason = "Rate limit exceeded"
-                        # Try to extract retry-after header
+                        # Try to extract retry-after header or from error message
                         retry_after = None
                         if hasattr(e.response, 'headers'):
                             retry_after_str = e.response.headers.get('Retry-After')
@@ -83,8 +83,27 @@ async def retry_with_backoff(
                                     retry_after = int(retry_after_str)
                                 except ValueError:
                                     pass
+                        
+                        # Also try to parse from error message (Groq format)
+                        if not retry_after and hasattr(e, 'response') and hasattr(e.response, 'text'):
+                            import re
+                            match = re.search(r'Please try again in (\d+)m(\d+\.?\d*)s', e.response.text)
+                            if match:
+                                minutes = int(match.group(1))
+                                seconds = float(match.group(2))
+                                retry_after = minutes * 60 + seconds
+                        
                         if retry_after:
-                            initial_delay = float(retry_after)
+                            # Use retry-after but cap at max_delay to prevent extremely long waits
+                            delay = min(float(retry_after), max_delay)
+                            # Skip the exponential backoff calculation for this attempt
+                            logger.warning(
+                                "Rate limit hit, waiting for retry-after period",
+                                retry_after_seconds=retry_after,
+                                actual_delay=delay,
+                            )
+                            await asyncio.sleep(delay)
+                            continue  # Retry immediately after waiting
                     elif status_code == 503:
                         retry_reason = "Service unavailable"
                     elif status_code == 502:
@@ -127,4 +146,6 @@ async def retry_with_backoff(
     if last_exception:
         raise last_exception
     raise RuntimeError("Retry logic failed unexpectedly")
+
+
 

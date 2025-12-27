@@ -210,7 +210,7 @@ class OllamaProvider(LLMProvider):
         self,
         api_url: str | None = None,
         model_name: str | None = None,
-        timeout: float = 120.0,
+        timeout: float = 300.0,  # Increased to 5 minutes for Ollama (can be slow)
     ) -> None:
         """
         Initialize the Ollama provider.
@@ -218,7 +218,7 @@ class OllamaProvider(LLMProvider):
         Args:
             api_url: Ollama API URL (defaults to settings)
             model_name: Model name (defaults to settings)
-            timeout: Request timeout in seconds
+            timeout: Request timeout in seconds (default: 300 for Ollama)
         """
         self._api_url = (api_url or settings.ollama_api_url).rstrip("/")
         self._model_name = model_name or settings.ollama_model_name
@@ -255,13 +255,36 @@ class OllamaProvider(LLMProvider):
             payload["options"]["stop"] = stop
 
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(
-                    f"{self._api_url}/api/chat",
-                    json=payload,
+            # Use retry logic for Ollama (can be slow/unreliable)
+            from services.llm.utils.retry import retry_with_backoff
+            
+            async def _make_request():
+                # Create timeout with separate connect and read timeouts
+                timeout = httpx.Timeout(
+                    connect=10.0,  # 10 seconds to connect
+                    read=self._timeout,  # Full timeout for reading response
+                    write=10.0,  # 10 seconds to write request
+                    pool=10.0,  # 10 seconds to get connection from pool
                 )
-                response.raise_for_status()
-                data = response.json()
+                
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    response = await client.post(
+                        f"{self._api_url}/api/chat",
+                        json=payload,
+                    )
+                    response.raise_for_status()
+                    data = response.json()
+                    return data
+            
+            # Retry with backoff for transient errors
+            data = await retry_with_backoff(
+                _make_request,
+                max_retries=2,  # Fewer retries for Ollama (it's local)
+                initial_delay=2.0,
+                max_delay=30.0,  # Shorter max delay for local service
+                retryable_status_codes={500, 502, 503},  # Don't retry 429 for Ollama
+                retryable_exceptions=(httpx.TimeoutException, httpx.ConnectError),
+            )
 
             content = data.get("message", {}).get("content", "")
 

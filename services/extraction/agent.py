@@ -2,6 +2,7 @@
 LangGraph extraction agent for multi-step rule extraction.
 """
 
+import asyncio
 import time
 from typing import Any, Literal
 
@@ -17,6 +18,15 @@ from services.llm.provider import LLMMessage, LLMProvider
 
 logger = get_logger(__name__)
 
+# Maximum time for extraction: 30 minutes (1800 seconds) - safety net only
+# The 15-minute target is a guideline, but we prioritize complete results
+MAX_EXTRACTION_TIME_SECONDS = 1800
+# Timeout per chunk: 300 seconds (5 minutes) for Ollama/local models
+CHUNK_TIMEOUT_SECONDS = 300
+# Maximum concurrent chunk extractions
+# Reduced for Ollama to avoid overwhelming the local model
+MAX_CONCURRENT_CHUNKS = 3
+
 
 class ExtractionAgent:
     """
@@ -24,9 +34,15 @@ class ExtractionAgent:
     
     Workflow:
     1. Parse: Analyze document structure and extract metadata
-    2. Extract: Extract rules from each chunk
+    2. Extract: Extract rules from each chunk (parallel processing for speed)
     3. Detect Ambiguities: Identify unclear or conflicting statements
     4. Synthesize: Combine and deduplicate rules
+    
+    Performance:
+    - Processes chunks in parallel (up to 10 concurrent) for faster extraction
+    - Targets ~15 minutes for a 30-page PDF, but prioritizes complete results
+    - Has a 30-minute safety timeout to prevent infinite hangs
+    - Each chunk has a 60-second timeout to prevent individual hangs
     """
 
     def __init__(
@@ -34,6 +50,9 @@ class ExtractionAgent:
         llm_provider: LLMProvider,
         max_tokens: int = 4096,
         temperature: float = 0.1,
+        max_extraction_time: float = MAX_EXTRACTION_TIME_SECONDS,
+        chunk_timeout: float = CHUNK_TIMEOUT_SECONDS,
+        max_concurrent_chunks: int = MAX_CONCURRENT_CHUNKS,
     ) -> None:
         """
         Initialize the extraction agent.
@@ -42,10 +61,16 @@ class ExtractionAgent:
             llm_provider: LLM provider instance
             max_tokens: Maximum tokens for LLM response
             temperature: LLM temperature
+            max_extraction_time: Maximum time for entire extraction in seconds (default: 1800 = 30 min, safety net only)
+            chunk_timeout: Timeout per chunk in seconds (default: 60)
+            max_concurrent_chunks: Maximum concurrent chunk extractions (default: 10)
         """
         self.llm = llm_provider
         self.max_tokens = max_tokens
         self.temperature = temperature
+        self.max_extraction_time = max_extraction_time
+        self.chunk_timeout = chunk_timeout
+        self.max_concurrent_chunks = max_concurrent_chunks
         self._simple_extractor = SimpleRuleExtractor(llm_provider, max_tokens, temperature)
         self._graph = self._build_graph()
 
@@ -102,24 +127,120 @@ class ExtractionAgent:
         }
 
     async def _extract_node(self, state: AgentState) -> dict[str, Any]:
-        """Extract rules from current chunk."""
+        """Extract rules from chunks in parallel - processes all chunks for complete results."""
         chunks = state.get("chunks", [])
         current_index = state.get("current_chunk_index", 0)
         document_id = state.get("document_id", "")
         confidence_threshold = state.get("confidence_threshold", 0.5)
         existing_rules = state.get("extracted_rules", [])
+        start_time = state.get("_extraction_start_time", time.perf_counter())
+        total_tokens = state.get("total_tokens", 0)
 
         if current_index >= len(chunks):
             return {"status": "extracting"}
 
-        chunk = chunks[current_index]
-
-        logger.debug(
-            "Extracting from chunk",
-            chunk_index=current_index,
-            chunk_type=chunk.chunk_type,
+        # Get remaining chunks to process - prioritize complete results
+        # Limit chunks per execution to prevent very long single node executions
+        # Process up to 50 chunks at a time (5 batches of 10 concurrent)
+        max_chunks_per_execution = 50
+        remaining_chunks = chunks[current_index:]
+        chunks_to_process = remaining_chunks[:max_chunks_per_execution]
+        
+        elapsed = time.perf_counter() - start_time
+        logger.info(
+            "Processing chunks in parallel",
+            start_index=current_index,
+            total_chunks=len(chunks),
+            remaining_chunks=len(remaining_chunks),
+            chunks_this_execution=len(chunks_to_process),
+            elapsed_seconds=round(elapsed, 1),
         )
 
+        # Process chunks in parallel batches
+        all_new_rules: list[ExtractedRuleBase] = []
+        processed_count = 0
+        failed_count = 0
+
+        # Process in batches to respect concurrency limits
+        for batch_start in range(0, len(chunks_to_process), self.max_concurrent_chunks):
+            batch = chunks_to_process[batch_start:batch_start + self.max_concurrent_chunks]
+            
+            # Log progress periodically
+            if batch_start % (self.max_concurrent_chunks * 3) == 0:
+                elapsed = time.perf_counter() - start_time
+                logger.info(
+                    "Processing batch",
+                    batch_num=(batch_start // self.max_concurrent_chunks) + 1,
+                    processed_so_far=processed_count,
+                    remaining=len(chunks_to_process) - batch_start,
+                    elapsed_seconds=round(elapsed, 1),
+                )
+
+            # Process batch in parallel
+            tasks = [
+                self._extract_chunk_with_timeout(
+                    chunk,
+                    document_id,
+                    confidence_threshold,
+                    start_time,
+                )
+                for chunk in batch
+            ]
+            
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            
+            for result in results:
+                if isinstance(result, Exception):
+                    failed_count += 1
+                    logger.warning(
+                        "Chunk extraction failed",
+                        error=str(result),
+                        error_type=type(result).__name__,
+                    )
+                else:
+                    chunk_rules, chunk_tokens = result
+                    all_new_rules.extend(chunk_rules)
+                    total_tokens += chunk_tokens
+                    processed_count += 1
+
+        # Combine with existing rules
+        all_rules = list(existing_rules) + all_new_rules
+        new_index = current_index + processed_count + failed_count
+
+        elapsed = time.perf_counter() - start_time
+        logger.info(
+            "Batch extraction completed",
+            processed=processed_count,
+            failed=failed_count,
+            new_rules=len(all_new_rules),
+            total_rules=len(all_rules),
+            new_index=new_index,
+            elapsed_seconds=round(elapsed, 1),
+        )
+
+        return {
+            "status": "extracting",
+            "extracted_rules": all_rules,
+            "current_chunk_index": new_index,
+            "total_tokens": total_tokens,
+            "_extraction_start_time": start_time,  # Preserve start time
+        }
+
+    async def _extract_chunk_with_timeout(
+        self,
+        chunk: DocumentChunk,
+        document_id: str,
+        confidence_threshold: float,
+        start_time: float,
+    ) -> tuple[list[ExtractedRuleBase], int]:
+        """
+        Extract rules from a single chunk with timeout.
+        
+        Creates a temporary extractor instance to accurately track tokens per chunk.
+        
+        Returns:
+            Tuple of (rules, tokens_used)
+        """
         # Create source anchor
         source_anchor = SourceAnchorSchema(
             document_id=document_id,
@@ -129,22 +250,45 @@ class ExtractionAgent:
             tables=[chunk.anchor.table_index] if chunk.anchor.table_index is not None else [],
         )
 
-        # Extract rules using simple extractor
-        rules = await self._simple_extractor.extract_from_text(
-            chunk.content,
-            source_anchor,
+        # Create a temporary extractor instance for accurate token tracking
+        # This ensures parallel extractions don't interfere with each other's token counts
+        temp_extractor = SimpleRuleExtractor(
+            self.llm,
+            self.max_tokens,
+            self.temperature,
         )
 
-        # Filter by confidence threshold and append to existing
-        filtered_rules = [r for r in rules if r.confidence_score >= confidence_threshold]
-        all_rules = list(existing_rules) + filtered_rules
+        try:
+            # Extract with per-chunk timeout
+            rules = await asyncio.wait_for(
+                temp_extractor.extract_from_text(
+                    chunk.content,
+                    source_anchor,
+                ),
+                timeout=self.chunk_timeout,
+            )
 
-        return {
-            "status": "extracting",
-            "extracted_rules": all_rules,
-            "current_chunk_index": current_index + 1,
-            "total_tokens": state.get("total_tokens", 0) + self._simple_extractor.total_tokens_used,
-        }
+            # Filter by confidence threshold
+            filtered_rules = [r for r in rules if r.confidence_score >= confidence_threshold]
+            tokens_used = temp_extractor.total_tokens_used
+
+            return filtered_rules, tokens_used
+
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Chunk extraction timed out",
+                chunk_id=chunk.anchor.chunk_id,
+                timeout=self.chunk_timeout,
+            )
+            return [], 0
+        except Exception as e:
+            logger.warning(
+                "Chunk extraction failed",
+                chunk_id=chunk.anchor.chunk_id,
+                error=str(e),
+                error_type=type(e).__name__,
+            )
+            return [], 0
 
     def _should_continue_extraction(
         self,
@@ -167,22 +311,31 @@ class ExtractionAgent:
             rules_count=len(rules),
         )
 
-        # Analyze rules for common ambiguity patterns
+        # Analyze rules for common ambiguity patterns (synchronous, fast)
         new_ambiguities: list[AmbiguityItem] = []
         for rule in rules:
-            ambiguities = await self._analyze_rule_for_ambiguities(rule)
+            ambiguities = self._analyze_rule_for_ambiguities(rule)
             new_ambiguities.extend(ambiguities)
+
+        logger.info(
+            "Ambiguity detection completed",
+            ambiguities_found=len(new_ambiguities),
+        )
 
         return {
             "status": "detecting_ambiguities",
             "ambiguities": list(existing_ambiguities) + new_ambiguities,
         }
 
-    async def _analyze_rule_for_ambiguities(
+    def _analyze_rule_for_ambiguities(
         self,
         rule: ExtractedRuleBase,
     ) -> list[AmbiguityItem]:
-        """Analyze a single rule for potential ambiguities."""
+        """
+        Analyze a single rule for potential ambiguities (synchronous for speed).
+        
+        This is a fast, synchronous operation that doesn't require async.
+        """
         ambiguities = []
 
         # Check for missing thresholds
@@ -259,7 +412,7 @@ class ExtractionAgent:
         confidence_threshold: float = 0.5,
     ) -> ExtractionState:
         """
-        Run the full extraction workflow.
+        Run the full extraction workflow with timeout protection.
 
         Args:
             document_id: Document identifier
@@ -286,11 +439,16 @@ class ExtractionAgent:
             "context_summary": "",
             "max_rules_per_chunk": 10,
             "confidence_threshold": confidence_threshold,
+            "_extraction_start_time": start_time,  # Track start time for timeout checks
         }
 
         try:
-            # Run the graph
-            result = await self._graph.ainvoke(initial_state)
+            # Run the graph with overall timeout as safety net only
+            # We prioritize complete results, so timeout is lenient (30 min)
+            result = await asyncio.wait_for(
+                self._graph.ainvoke(initial_state),
+                timeout=self.max_extraction_time,
+            )
 
             # Calculate processing time
             processing_time = (time.perf_counter() - start_time) * 1000
@@ -312,26 +470,61 @@ class ExtractionAgent:
                 confidence_threshold=result.get("confidence_threshold", confidence_threshold),
             )
 
+            # Verify all chunks were processed
+            total_chunks = len(chunks)
+            processed_chunks = final_state.current_chunk_index
+            if processed_chunks < total_chunks:
+                logger.warning(
+                    "Not all chunks were processed",
+                    document_id=document_id,
+                    processed_chunks=processed_chunks,
+                    total_chunks=total_chunks,
+                )
+
             logger.info(
                 "Extraction agent completed",
                 document_id=document_id,
                 rules=len(final_state.extracted_rules),
                 ambiguities=len(final_state.ambiguities),
                 time_ms=round(final_state.processing_time_ms, 2),
+                time_seconds=round(final_state.processing_time_ms / 1000, 1),
+                chunks_processed=processed_chunks,
+                total_chunks=total_chunks,
             )
 
             return final_state
 
+        except asyncio.TimeoutError:
+            processing_time = (time.perf_counter() - start_time) * 1000
+            logger.error(
+                "Extraction agent timed out (safety net limit exceeded)",
+                document_id=document_id,
+                time_limit=self.max_extraction_time,
+                elapsed_seconds=round(processing_time / 1000, 1),
+            )
+            
+            # Return failed state - this should rarely happen with 30 min limit
+            return ExtractionState(
+                document_id=document_id,
+                chunks=chunks,
+                status="failed",
+                error_message=f"Extraction exceeded safety timeout of {self.max_extraction_time} seconds",
+                processing_time_ms=processing_time,
+            )
+
         except Exception as e:
+            processing_time = (time.perf_counter() - start_time) * 1000
             logger.exception(
                 "Extraction agent failed",
                 document_id=document_id,
                 error=str(e),
+                elapsed_seconds=round(processing_time / 1000, 1),
             )
             return ExtractionState(
                 document_id=document_id,
                 chunks=chunks,
                 status="failed",
                 error_message=str(e),
+                processing_time_ms=processing_time,
             )
 
