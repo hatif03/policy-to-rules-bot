@@ -99,7 +99,10 @@ class JavaGenerator:
             param = {
                 "type": self.TYPE_MAP.get(inp.data_type, "Object"),
                 "name": self._sanitize_name(inp.name),
+<<<<<<< HEAD
                 "original_name": inp.name,  # Store original for condition matching
+=======
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
             }
             parameters.append(param)
 

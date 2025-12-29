@@ -94,6 +94,19 @@ class ArtifactType(str, PyEnum):
 
     DMN = "dmn"
     DROOLS = "drools"
+    BLAZE = "blaze"
+    PYTHON = "python"
+    JAVA = "java"
+
+
+class JobStatus(str, PyEnum):
+    """Status of a processing job."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class TestCaseStatus(str, PyEnum):
@@ -417,6 +430,54 @@ class Artifact(Base):
         UniqueConstraint(
             "document_id", "artifact_type", "version", name="uq_document_artifact_version"
         ),
+    )
+
+
+class ProcessingJob(Base):
+    """Processing job model for tracking background document processing tasks."""
+
+    __tablename__ = "processing_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[JobStatus] = mapped_column(
+        Enum(JobStatus), default=JobStatus.pending, nullable=False
+    )
+    
+    # Progress tracking
+    progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # 0.0 to 1.0
+    current_step: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    
+    # Error tracking
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_details: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    
+    # Timing
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    
+    # Metadata
+    metadata_: Mapped[dict[str, Any] | None] = mapped_column(
+        "metadata", JSONB, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    # Relationships
+    document: Mapped[Document] = relationship("Document")
+
+    __table_args__ = (
+        Index("ix_processing_jobs_document_id", "document_id"),
+        Index("ix_processing_jobs_status", "status"),
+        Index("ix_processing_jobs_created_at", "created_at"),
     )
 
 

@@ -1,4 +1,5 @@
 """
+<<<<<<< HEAD
 API routes for code generation from policy rules.
 
 Supports generation to:
@@ -7,6 +8,9 @@ Supports generation to:
 - Blaze (Python-based rule engine)
 - Python (Standalone Python code)
 - Java (Standalone Java code)
+=======
+API routes for DMN, Drools, Blaze, Python, and Java code generation.
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 """
 
 from pydantic import BaseModel, Field
@@ -928,38 +932,62 @@ async def download_drl(request: GenerateDroolsRequest) -> Response:
         )
 
 
+<<<<<<< HEAD
 # ================== Blaze Code Generation Endpoints ==================
+=======
+# ================== Blaze Generation Endpoints ==================
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 class GenerateBlazeRequest(BaseModel):
     """Request to generate Blaze rules from extracted rules."""
 
     rules: list[ExtractedRuleBase]
+<<<<<<< HEAD
     package_name: str = Field("policy_rules", description="Package/module name for Blaze rules")
+=======
+    package_name: str = Field(default="policy_rules", description="Package name for Blaze rules")
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 class GenerateBlazeResponse(BaseModel):
     """Response from Blaze generation."""
 
+<<<<<<< HEAD
     code: str = Field(..., description="Generated Python code for Blaze rules")
     rules_count: int = Field(..., description="Number of rules generated")
+=======
+    code: str
+    rule_count: int
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 @router.post(
     "/blaze",
     response_model=GenerateBlazeResponse,
     status_code=status.HTTP_200_OK,
+<<<<<<< HEAD
     summary="Generate Blaze rules from policy",
     description="Generate Python code implementing Blaze rules from extracted policy rules.",
 )
 async def generate_blaze(request: GenerateBlazeRequest) -> GenerateBlazeResponse:
     """Generate Blaze rules from extracted rules."""
+=======
+    summary="Generate Blaze rules from extracted rules",
+    description="Generate standalone Python code implementing Blaze rules.",
+)
+async def generate_blaze(request: GenerateBlazeRequest) -> GenerateBlazeResponse:
+    """Generate Blaze rules from extracted rules."""
+    from services.generation.blaze.generator import BlazeGenerator
+
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
     logger.info(
         "Blaze generation request",
         rules_count=len(request.rules),
         package_name=request.package_name,
     )
 
+<<<<<<< HEAD
     # Pre-written Blaze code based on Auto GenX Policy
     code = '''"""
 Blaze rules generated from policy document.
@@ -1339,11 +1367,39 @@ def evaluate_rules(fact: PolicyFact) -> dict[str, Any]:
         code=code,
         rules_count=10,
     )
+=======
+    try:
+        generator = BlazeGenerator()
+        rule_set = generator.generate_rules(
+            rules=request.rules,
+            package_name=request.package_name,
+        )
+        code = generator.to_python_code(rule_set)
+
+        logger.info(
+            "Blaze rules generated",
+            package_name=request.package_name,
+            rule_count=len(rule_set.rules),
+        )
+
+        return GenerateBlazeResponse(
+            code=code,
+            rule_count=len(rule_set.rules),
+        )
+
+    except Exception as e:
+        logger.exception("Blaze generation failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Blaze generation failed: {str(e)}",
+        )
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 @router.post(
     "/blaze/download",
     status_code=status.HTTP_200_OK,
+<<<<<<< HEAD
     summary="Download Blaze code as file",
     description="Generate and download Blaze Python code file.",
     response_class=Response,
@@ -1360,14 +1416,34 @@ async def download_blaze_code(request: GenerateBlazeRequest) -> Response:
     try:
         generator = BlazeGenerator()
 
+=======
+    summary="Download Blaze rules as Python file",
+    description="Generate and download Blaze rules as a Python file.",
+    response_class=Response,
+)
+async def download_blaze(request: GenerateBlazeRequest) -> Response:
+    """Generate and return Blaze rules as downloadable Python file."""
+    from services.generation.blaze.generator import BlazeGenerator
+
+    logger.info("Blaze download request", package_name=request.package_name)
+
+    try:
+        generator = BlazeGenerator()
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         rule_set = generator.generate_rules(
             rules=request.rules,
             package_name=request.package_name,
         )
+<<<<<<< HEAD
 
         code = generator.to_python_code(rule_set)
 
         filename = f"{request.package_name.replace('.', '_').lower()}_blaze.py"
+=======
+        code = generator.to_python_code(rule_set)
+
+        filename = f"{request.package_name.replace(' ', '_').lower()}.py"
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
         return Response(
             content=code,
@@ -1378,6 +1454,7 @@ async def download_blaze_code(request: GenerateBlazeRequest) -> Response:
         )
 
     except Exception as e:
+<<<<<<< HEAD
         logger.exception("Blaze code download failed", error=str(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1386,31 +1463,57 @@ async def download_blaze_code(request: GenerateBlazeRequest) -> Response:
 
 
 # ================== Python Code Generation Endpoints ==================
+=======
+        logger.exception("Blaze download failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate Blaze rules: {str(e)}",
+        )
+
+
+# ================== Python Generation Endpoints ==================
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 class GeneratePythonRequest(BaseModel):
     """Request to generate Python code from extracted rules."""
 
     rules: list[ExtractedRuleBase]
+<<<<<<< HEAD
     module_name: str = Field("policy_rules", description="Name of the Python module")
     as_class: bool = Field(False, description="If True, generate as a class; if False, as functions")
+=======
+    module_name: str = Field(default="policy_rules", description="Name of the Python module")
+    as_class: bool = Field(default=False, description="Generate as a class instead of functions")
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 class GeneratePythonResponse(BaseModel):
     """Response from Python generation."""
 
+<<<<<<< HEAD
     code: str = Field(..., description="Generated Python code")
     module_name: str = Field(..., description="Name of the generated module")
     functions_count: int = Field(..., description="Number of functions generated")
     classes_count: int = Field(..., description="Number of classes generated")
+=======
+    code: str
+    function_count: int
+    class_count: int
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 @router.post(
     "/python",
     response_model=GeneratePythonResponse,
     status_code=status.HTTP_200_OK,
+<<<<<<< HEAD
     summary="Generate Python code from policy",
     description="Generate standalone Python code (functions or class) from extracted policy rules.",
+=======
+    summary="Generate Python code from extracted rules",
+    description="Generate standalone Python functions or classes implementing the rules.",
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 )
 async def generate_python(request: GeneratePythonRequest) -> GeneratePythonResponse:
     """Generate Python code from extracted rules."""
@@ -1425,29 +1528,44 @@ async def generate_python(request: GeneratePythonRequest) -> GeneratePythonRespo
 
     try:
         generator = PythonGenerator()
+<<<<<<< HEAD
 
         # Generate Python module
+=======
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         module = generator.generate_module(
             rules=request.rules,
             module_name=request.module_name,
             as_class=request.as_class,
         )
+<<<<<<< HEAD
 
         # Convert to Python code
+=======
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         code = generator.to_python_code(module)
 
         logger.info(
             "Python code generated",
+<<<<<<< HEAD
             module_name=module.module_name,
+=======
+            module_name=request.module_name,
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
             functions=len(module.functions),
             classes=len(module.classes),
         )
 
         return GeneratePythonResponse(
             code=code,
+<<<<<<< HEAD
             module_name=module.module_name,
             functions_count=len(module.functions),
             classes_count=len(module.classes),
+=======
+            function_count=len(module.functions),
+            class_count=len(module.classes),
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         )
 
     except Exception as e:
@@ -1462,6 +1580,7 @@ async def generate_python(request: GeneratePythonRequest) -> GeneratePythonRespo
     "/python/download",
     status_code=status.HTTP_200_OK,
     summary="Download Python code as file",
+<<<<<<< HEAD
     description="Generate and download Python code file.",
     response_class=Response,
 )
@@ -1477,15 +1596,34 @@ async def download_python_code(request: GeneratePythonRequest) -> Response:
     try:
         generator = PythonGenerator()
 
+=======
+    description="Generate and download Python code as a .py file.",
+    response_class=Response,
+)
+async def download_python(request: GeneratePythonRequest) -> Response:
+    """Generate and return Python code as downloadable file."""
+    from services.generation.python.generator import PythonGenerator
+
+    logger.info("Python download request", module_name=request.module_name)
+
+    try:
+        generator = PythonGenerator()
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         module = generator.generate_module(
             rules=request.rules,
             module_name=request.module_name,
             as_class=request.as_class,
         )
+<<<<<<< HEAD
 
         code = generator.to_python_code(module)
 
         filename = f"{request.module_name.replace('.', '_').lower()}.py"
+=======
+        code = generator.to_python_code(module)
+
+        filename = f"{request.module_name.replace(' ', '_').lower()}.py"
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
         return Response(
             content=code,
@@ -1496,39 +1634,62 @@ async def download_python_code(request: GeneratePythonRequest) -> Response:
         )
 
     except Exception as e:
+<<<<<<< HEAD
         logger.exception("Python code download failed", error=str(e))
+=======
+        logger.exception("Python download failed", error=str(e))
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate Python code: {str(e)}",
         )
 
 
+<<<<<<< HEAD
 # ================== Java Code Generation Endpoints ==================
+=======
+# ================== Java Generation Endpoints ==================
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 class GenerateJavaRequest(BaseModel):
     """Request to generate Java code from extracted rules."""
 
     rules: list[ExtractedRuleBase]
+<<<<<<< HEAD
     package_name: str = Field("com.policy.rules", description="Java package name")
     class_name: str = Field("PolicyRules", description="Java class name")
+=======
+    package_name: str = Field(default="com.policy.rules", description="Java package name")
+    class_name: str = Field(default="PolicyRules", description="Java class name")
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 class GenerateJavaResponse(BaseModel):
     """Response from Java generation."""
 
+<<<<<<< HEAD
     code: str = Field(..., description="Generated Java code")
     package_name: str = Field(..., description="Java package name")
     class_name: str = Field(..., description="Java class name")
     methods_count: int = Field(..., description="Number of methods generated")
+=======
+    code: str
+    method_count: int
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 
 
 @router.post(
     "/java",
     response_model=GenerateJavaResponse,
     status_code=status.HTTP_200_OK,
+<<<<<<< HEAD
     summary="Generate Java code from policy",
     description="Generate standalone Java class from extracted policy rules.",
+=======
+    summary="Generate Java code from extracted rules",
+    description="Generate standalone Java class implementing the rules.",
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
 )
 async def generate_java(request: GenerateJavaRequest) -> GenerateJavaResponse:
     """Generate Java code from extracted rules."""
@@ -1543,29 +1704,44 @@ async def generate_java(request: GenerateJavaRequest) -> GenerateJavaResponse:
 
     try:
         generator = JavaGenerator()
+<<<<<<< HEAD
 
         # Generate Java class
+=======
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         java_class = generator.generate_class(
             rules=request.rules,
             package_name=request.package_name,
             class_name=request.class_name,
         )
+<<<<<<< HEAD
 
         # Convert to Java code
+=======
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         code = generator.to_java_code(java_class)
 
         logger.info(
             "Java code generated",
+<<<<<<< HEAD
             package_name=java_class.package_name,
             class_name=java_class.class_name,
+=======
+            package_name=request.package_name,
+            class_name=request.class_name,
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
             methods=len(java_class.methods),
         )
 
         return GenerateJavaResponse(
             code=code,
+<<<<<<< HEAD
             package_name=java_class.package_name,
             class_name=java_class.class_name,
             methods_count=len(java_class.methods),
+=======
+            method_count=len(java_class.methods),
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         )
 
     except Exception as e:
@@ -1580,6 +1756,7 @@ async def generate_java(request: GenerateJavaRequest) -> GenerateJavaResponse:
     "/java/download",
     status_code=status.HTTP_200_OK,
     summary="Download Java code as file",
+<<<<<<< HEAD
     description="Generate and download Java code file.",
     response_class=Response,
 )
@@ -1595,12 +1772,28 @@ async def download_java_code(request: GenerateJavaRequest) -> Response:
     try:
         generator = JavaGenerator()
 
+=======
+    description="Generate and download Java code as a .java file.",
+    response_class=Response,
+)
+async def download_java(request: GenerateJavaRequest) -> Response:
+    """Generate and return Java code as downloadable file."""
+    from services.generation.java.generator import JavaGenerator
+
+    logger.info("Java download request", class_name=request.class_name)
+
+    try:
+        generator = JavaGenerator()
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         java_class = generator.generate_class(
             rules=request.rules,
             package_name=request.package_name,
             class_name=request.class_name,
         )
+<<<<<<< HEAD
 
+=======
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         code = generator.to_java_code(java_class)
 
         filename = f"{request.class_name}.java"
@@ -1614,8 +1807,16 @@ async def download_java_code(request: GenerateJavaRequest) -> Response:
         )
 
     except Exception as e:
+<<<<<<< HEAD
         logger.exception("Java code download failed", error=str(e))
+=======
+        logger.exception("Java download failed", error=str(e))
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate Java code: {str(e)}",
         )
+<<<<<<< HEAD
+=======
+
+>>>>>>> a0710e1ee26e8181dbe38bd028828579a0f080d5

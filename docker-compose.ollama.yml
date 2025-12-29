@@ -45,7 +45,7 @@ services:
         echo "Ollama is ready!"
         wait
     healthcheck:
-      test: ["CMD", "sh", "-c", "ollama list | grep -q '${OLLAMA_MODEL_NAME:-mistral:7b}' && nc -z localhost 11434"]
+      test: ["CMD", "sh", "-c", "ollama list | grep -q '${OLLAMA_MODEL_NAME:-mistral:7b}'"]
       interval: 30s
       timeout: 10s
       retries: 5

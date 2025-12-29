@@ -144,6 +144,11 @@ async def extract_rules_agent(request: DirectExtractRequest) -> AgentExtractResp
     try:
         # Convert input chunks to DocumentChunk objects
         chunks = []
+        logger.info(
+            "Converting input chunks to DocumentChunk objects",
+            total_input_chunks=len(request.chunks),
+        )
+        
         for i, chunk_input in enumerate(request.chunks):
             chunk_id = chunk_input.chunk_id or f"chunk-{i}"
             anchor = ChunkAnchor(
@@ -160,14 +165,45 @@ async def extract_rules_agent(request: DirectExtractRequest) -> AgentExtractResp
                 chunk_index=i,
             )
             chunks.append(chunk)
+            
+            # Log first chunk details for debugging
+            if i == 0:
+                logger.debug(
+                    "First chunk details",
+                    chunk_id=chunk_id,
+                    content_length=len(chunk_input.content),
+                    content_preview=chunk_input.content[:200] + "..." if len(chunk_input.content) > 200 else chunk_input.content,
+                    chunk_type=chunk_input.chunk_type,
+                )
+
+        logger.info(
+            "Created DocumentChunk objects",
+            total_chunks=len(chunks),
+            document_id=request.document_id,
+        )
 
         llm = create_llm_provider()
         agent = ExtractionAgent(llm)
+
+        logger.info(
+            "Starting agent extraction",
+            document_id=request.document_id,
+            chunks=len(chunks),
+            confidence_threshold=request.confidence_threshold,
+        )
 
         state = await agent.extract(
             document_id=request.document_id,
             chunks=chunks,
             confidence_threshold=request.confidence_threshold,
+        )
+        
+        logger.info(
+            "Agent extraction completed",
+            document_id=request.document_id,
+            rules_extracted=len(state.extracted_rules),
+            total_tokens=state.total_tokens,
+            status=state.status,
         )
 
         return AgentExtractResponse(

@@ -137,7 +137,13 @@ class ExtractionAgent:
         total_tokens = state.get("total_tokens", 0)
 
         if current_index >= len(chunks):
-            return {"status": "extracting"}
+            return {
+                "status": "extracting",
+                "extracted_rules": existing_rules,
+                "current_chunk_index": current_index,
+                "total_tokens": total_tokens,
+                "_extraction_start_time": start_time,
+            }
 
         # Get remaining chunks to process - prioritize complete results
         # Limit chunks per execution to prevent very long single node executions
@@ -189,16 +195,38 @@ class ExtractionAgent:
             
             results = await asyncio.gather(*tasks, return_exceptions=True)
             
-            for result in results:
+            for i, result in enumerate(results):
+                chunk_idx = batch_start + i
+                chunk = batch[i] if i < len(batch) else None
+                
                 if isinstance(result, Exception):
                     failed_count += 1
                     logger.warning(
-                        "Chunk extraction failed",
+                        "Chunk extraction failed in batch",
+                        chunk_index=chunk_idx,
+                        chunk_id=chunk.anchor.chunk_id if chunk else "unknown",
                         error=str(result),
                         error_type=type(result).__name__,
+                        chunk_preview=chunk.content[:150] + "..." if chunk and len(chunk.content) > 150 else (chunk.content if chunk else "N/A"),
                     )
                 else:
                     chunk_rules, chunk_tokens = result
+                    if chunk_rules:
+                        logger.info(
+                            "Chunk extraction succeeded in batch",
+                            chunk_index=chunk_idx,
+                            chunk_id=chunk.anchor.chunk_id if chunk else "unknown",
+                            rules_extracted=len(chunk_rules),
+                            rule_names=[r.name for r in chunk_rules[:3]],  # Show first 3 rule names
+                            tokens_used=chunk_tokens,
+                        )
+                    else:
+                        logger.debug(
+                            "Chunk processed but no rules extracted",
+                            chunk_index=chunk_idx,
+                            chunk_id=chunk.anchor.chunk_id if chunk else "unknown",
+                            tokens_used=chunk_tokens,
+                        )
                     all_new_rules.extend(chunk_rules)
                     total_tokens += chunk_tokens
                     processed_count += 1
@@ -259,7 +287,19 @@ class ExtractionAgent:
         )
 
         try:
+            # Log chunk details before extraction
+            logger.debug(
+                "Starting chunk extraction",
+                chunk_id=chunk.anchor.chunk_id,
+                chunk_type=chunk.chunk_type,
+                content_length=len(chunk.content),
+                content_preview=chunk.content[:200] + "..." if len(chunk.content) > 200 else chunk.content,
+                page_start=chunk.anchor.page_start,
+                confidence_threshold=confidence_threshold,
+            )
+            
             # Extract with per-chunk timeout
+            extraction_start = time.perf_counter()
             rules = await asyncio.wait_for(
                 temp_extractor.extract_from_text(
                     chunk.content,
@@ -267,10 +307,49 @@ class ExtractionAgent:
                 ),
                 timeout=self.chunk_timeout,
             )
+            extraction_time = time.perf_counter() - extraction_start
+
+            # Log extraction results before filtering
+            logger.debug(
+                "Chunk extraction completed",
+                chunk_id=chunk.anchor.chunk_id,
+                rules_before_filter=len(rules),
+                extraction_time_seconds=round(extraction_time, 2),
+                tokens_used=temp_extractor.total_tokens_used,
+            )
 
             # Filter by confidence threshold
             filtered_rules = [r for r in rules if r.confidence_score >= confidence_threshold]
             tokens_used = temp_extractor.total_tokens_used
+            
+            # Log filtering results
+            if len(filtered_rules) < len(rules):
+                logger.info(
+                    "Rules filtered by confidence threshold",
+                    chunk_id=chunk.anchor.chunk_id,
+                    rules_before_filter=len(rules),
+                    rules_after_filter=len(filtered_rules),
+                    confidence_threshold=confidence_threshold,
+                    filtered_out=len(rules) - len(filtered_rules),
+                )
+            
+            if filtered_rules:
+                logger.info(
+                    "Chunk extraction succeeded with rules",
+                    chunk_id=chunk.anchor.chunk_id,
+                    rules_extracted=len(filtered_rules),
+                    rule_names=[r.name for r in filtered_rules],
+                    tokens_used=tokens_used,
+                    extraction_time_seconds=round(extraction_time, 2),
+                )
+            else:
+                logger.debug(
+                    "Chunk extraction completed but no rules extracted",
+                    chunk_id=chunk.anchor.chunk_id,
+                    rules_before_filter=len(rules),
+                    rules_after_filter=0,
+                    confidence_threshold=confidence_threshold,
+                )
 
             return filtered_rules, tokens_used
 
@@ -279,6 +358,7 @@ class ExtractionAgent:
                 "Chunk extraction timed out",
                 chunk_id=chunk.anchor.chunk_id,
                 timeout=self.chunk_timeout,
+                chunk_preview=chunk.content[:200] if chunk.content else "<empty>",
             )
             return [], 0
         except Exception as e:
@@ -287,6 +367,13 @@ class ExtractionAgent:
                 chunk_id=chunk.anchor.chunk_id,
                 error=str(e),
                 error_type=type(e).__name__,
+                chunk_preview=chunk.content[:200] if chunk.content else "<empty>",
+            )
+            # Log full exception for debugging
+            logger.debug(
+                "Chunk extraction exception details",
+                chunk_id=chunk.anchor.chunk_id,
+                exc_info=True,
             )
             return [], 0
 

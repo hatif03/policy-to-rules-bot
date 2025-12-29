@@ -81,6 +81,26 @@ class Settings(BaseSettings):
     minio_bucket_temp: str = Field(default="temp", description="Temporary files bucket")
 
     # =========================================================================
+    # RAG Pipeline Settings
+    # =========================================================================
+    rag_use_semantic_chunking: bool = Field(
+        default=False, description="Use semantic chunking instead of regular chunking"
+    )
+    rag_use_reranking: bool = Field(
+        default=False, description="Use reranking for retrieved chunks"
+    )
+    rag_use_compression: bool = Field(
+        default=False, description="Use contextual compression for retrieved chunks"
+    )
+    reranker_model: str = Field(
+        default="cross-encoder/ms-marco-MiniLM-L-6-v2",
+        description="Cross-encoder model for reranking",
+    )
+    compression_llm_model: str = Field(
+        default="", description="LLM model for contextual compression (empty = use default LLM)"
+    )
+
+    # =========================================================================
     # LLM Provider Settings
     # =========================================================================
     llm_provider: Literal["vllm", "ollama", "openai", "azure", "bedrock", "gemini", "groq"] = Field(
