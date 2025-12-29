@@ -8,15 +8,24 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.exceptions import NotFoundException, SecurityException, ValidationException
 from config import get_logger, settings
 from database import get_db_session
-from database.models import Document, DocumentFormat, DocumentStatus
+from database.models import (
+    Document,
+    DocumentChunk,
+    DocumentFormat,
+    DocumentStatus,
+    ProcessingJob,
+    JobStatus,
+)
 from models.document import (
+    DocumentChunkResponse,
+    DocumentChunksListResponse,
     DocumentDetailResponse,
     DocumentDownloadResponse,
     DocumentListResponse,
@@ -229,11 +238,15 @@ async def upload_document(
 
     # Trigger automatic processing if requested
     if auto_process:
-        background_tasks.add_task(process_document_task, str(document.id))
+        # Use Celery for background processing
+        from services.tasks.document_tasks import process_document_task as celery_process_task
+        
+        task = celery_process_task.delay(str(document.id))
         message = "Document uploaded successfully. Automatic processing has been triggered."
         logger.info(
-            "Background processing triggered",
+            "Celery task triggered for document processing",
             document_id=str(document.id),
+            task_id=task.id,
         )
     else:
         message = "Document uploaded successfully. Use POST /documents/{id}/process to start processing."
@@ -298,6 +311,64 @@ async def list_documents(
         page=page,
         page_size=page_size,
         pages=pages,
+    )
+
+
+@router.get(
+    "/{document_id}/chunks",
+    response_model=DocumentChunksListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get Document Chunks",
+    description="Retrieve all chunks for a document, ordered by chunk index.",
+)
+async def get_document_chunks(
+    document_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: Annotated[int, Query(ge=1, le=1000, description="Maximum number of chunks to return")] = 100,
+    offset: Annotated[int, Query(ge=0, description="Number of chunks to skip")] = 0,
+) -> DocumentChunksListResponse:
+    """
+    Retrieve chunks for a document.
+    
+    Chunks are returned in order of chunk_index, which preserves the document structure.
+    Use limit and offset for pagination if there are many chunks.
+    """
+    # Verify document exists
+    result = await db.execute(select(Document).where(Document.id == document_id))
+    document = result.scalar_one_or_none()
+    
+    if document is None:
+        raise NotFoundException(resource="Document", resource_id=str(document_id))
+    
+    # Get total count
+    count_result = await db.execute(
+        select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == document_id)
+    )
+    total = count_result.scalar_one() or 0
+    
+    # Get chunks ordered by index
+    chunks_result = await db.execute(
+        select(DocumentChunk)
+        .where(DocumentChunk.document_id == document_id)
+        .order_by(DocumentChunk.chunk_index)
+        .limit(limit)
+        .offset(offset)
+    )
+    chunks = chunks_result.scalars().all()
+    
+    logger.info(
+        "Retrieved document chunks",
+        document_id=str(document_id),
+        chunks_returned=len(chunks),
+        total_chunks=total,
+        limit=limit,
+        offset=offset,
+    )
+    
+    return DocumentChunksListResponse(
+        items=[DocumentChunkResponse.model_validate(chunk) for chunk in chunks],
+        total=total,
+        document_id=document_id,
     )
 
 
@@ -442,19 +513,22 @@ async def process_document(
     )
 
     if background:
-        # Run in background
-        from fastapi import BackgroundTasks
-        from services.document.processor import process_document_task
-        import asyncio
+        # Use Celery for background processing
+        from services.tasks.document_tasks import process_document_task as celery_process_task
         
-        # Create background task
-        asyncio.create_task(process_document_task(str(document_id)))
+        task = celery_process_task.delay(str(document_id))
+        
+        logger.info(
+            "Celery task triggered for document processing",
+            document_id=str(document_id),
+            task_id=task.id,
+        )
         
         return DocumentProcessResponse(
             document_id=str(document_id),
             success=True,
             status=document.status.value,
-            message="Document processing started in background. Check document status for progress.",
+            message=f"Document processing started in background. Task ID: {task.id}. Check document status for progress.",
         )
     else:
         # Run synchronously
@@ -512,4 +586,87 @@ async def delete_document(
     await db.commit()
 
     logger.info("Document deleted successfully", document_id=str(document_id))
+
+
+@router.get(
+    "/{document_id}/status",
+    status_code=status.HTTP_200_OK,
+    summary="Get document processing status",
+    description="Get the current processing status and readiness of a document.",
+)
+async def get_document_status(
+    document_id: Annotated[uuid.UUID, Path(description="Document UUID")],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict:
+    """
+    Get document processing status including job progress and readiness.
+    
+    Returns:
+        Status information including:
+        - document_status: Current document status
+        - is_ready: Whether document is ready for querying
+        - has_rules: Whether document has extracted rules
+        - job_status: Current processing job status (if any)
+        - progress: Job progress (0.0 to 1.0)
+        - current_step: Current processing step
+        - error: Error message if failed
+    """
+    result = await db.execute(select(Document).where(Document.id == document_id))
+    document = result.scalar_one_or_none()
+
+    if document is None:
+        raise NotFoundException(resource="Document", resource_id=str(document_id))
+
+    # Get latest processing job
+    job_result = await db.execute(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id == document_id)
+        .order_by(ProcessingJob.created_at.desc())
+        .limit(1)
+    )
+    job = job_result.scalar_one_or_none()
+
+    # Check if document has extracted rules
+    from database.models import ExtractedRule
+    rules_result = await db.execute(
+        select(func.count(ExtractedRule.id)).where(ExtractedRule.document_id == document_id)
+    )
+    rules_count = rules_result.scalar_one() or 0
+
+    # Determine readiness
+    is_ready = document.status in [
+        DocumentStatus.EXTRACTED,
+        DocumentStatus.COMPLETED,
+    ]
+    has_rules = rules_count > 0
+
+    response = {
+        "document_id": str(document_id),
+        "document_status": document.status.value,
+        "is_ready": is_ready,
+        "has_rules": has_rules,
+        "rules_count": rules_count,
+    }
+
+    if job:
+        response.update({
+            "job_id": str(job.id),
+            "job_status": job.status.value,
+            "progress": job.progress,
+            "current_step": job.current_step,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        })
+        
+        if job.error:
+            response["error"] = job.error
+
+    logger.debug(
+        "Document status retrieved",
+        document_id=str(document_id),
+        status=document.status.value,
+        is_ready=is_ready,
+    )
+
+    return response
 

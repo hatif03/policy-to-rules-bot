@@ -13,14 +13,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings, get_logger
 from database.connection import db_manager
-from database.models import Document, DocumentChunk as DocumentChunkModel, DocumentStatus, ExtractedRule
+from database.models import (
+    Document,
+    DocumentChunk as DocumentChunkModel,
+    DocumentStatus,
+    ExtractedRule,
+    ProcessingJob,
+    JobStatus,
+)
 from services.document.chunker import DocumentChunker, DocumentChunk
+from services.rag.pipeline import RAGPipeline
 from services.document.parser_factory import get_parser_factory
 from services.storage.minio_client import get_minio_client
 from services.storage.embeddings import get_embedding_service
 from services.storage.vector_store import get_vector_store
 from services.llm.factory import get_llm_provider
-from services.extraction.simple_extractor import SimpleRuleExtractor
+from services.extraction.agent import ExtractionAgent
 from models.rule import SourceAnchorSchema
 
 logger = get_logger(__name__)
@@ -67,6 +75,9 @@ class DocumentProcessor:
         self._minio_client = get_minio_client()
         self._embedding_service = get_embedding_service(use_mock=use_mock_embeddings)
         self._vector_store = get_vector_store()
+        
+        # Initialize RAG pipeline for advanced chunking and retrieval
+        self._rag_pipeline = RAGPipeline()
 
     async def process_document(self, document_id: str | uuid.UUID) -> dict[str, Any]:
         """
@@ -97,15 +108,29 @@ class DocumentProcessor:
                     result["error"] = "Document not found"
                     return result
 
+                # Create processing job
+                job = ProcessingJob(
+                    id=uuid.uuid4(),
+                    document_id=doc.id,
+                    status=JobStatus.running,
+                    progress=0.0,
+                    current_step="Initializing",
+                    started_at=datetime.now(timezone.utc),
+                )
+                session.add(job)
+                await session.commit()
+
                 logger.info(
                     "Starting document processing",
                     document_id=document_id_str,
+                    job_id=str(job.id),
                     filename=doc.original_filename,
                     format=doc.format.value,
                 )
 
                 # Step 1: Update status to PARSING
                 await self._update_status(session, doc, DocumentStatus.PARSING)
+                await self._update_job(session, job, progress=0.1, step="Parsing document")
 
                 # Step 2: Fetch content from MinIO
                 content = await self._fetch_document_content(doc)
@@ -119,8 +144,9 @@ class DocumentProcessor:
 
                 # Step 4: Update status to EXTRACTING and create chunks
                 await self._update_status(session, doc, DocumentStatus.EXTRACTING)
+                await self._update_job(session, job, progress=0.3, step="Chunking document")
                 
-                # Step 5: Chunk document
+                # Step 5: Chunk document (using RAG pipeline for semantic chunking if enabled)
                 chunks = self._chunk_document(parsed_doc, document_id_str)
                 result["chunks_created"] = len(chunks)
 
@@ -129,15 +155,17 @@ class DocumentProcessor:
                     await self._save_chunks(session, doc, chunks)
 
                     # Step 7: Generate embeddings
+                    await self._update_job(session, job, progress=0.5, step="Generating embeddings")
                     embeddings = self._generate_embeddings(chunks)
                     
                     # Step 8: Store embeddings in pgvector
                     await self._store_embeddings(session, document_id_str, chunks, embeddings)
                     result["embeddings_stored"] = len(embeddings)
+                    await self._update_job(session, job, progress=0.7, step="Extracting rules")
 
-                    # Step 9: Extract rules using LLM
+                    # Step 9: Extract rules using ExtractionAgent (LangGraph-based)
                     try:
-                        rules = await self._extract_rules(chunks)
+                        rules = await self._extract_rules(chunks, document_id_str)
                         result["rules_extracted"] = len(rules)
 
                         # Step 10: Save extracted rules
@@ -154,6 +182,14 @@ class DocumentProcessor:
                 # Step 11: Update status to EXTRACTED or COMPLETED
                 final_status = DocumentStatus.EXTRACTED if result["rules_extracted"] > 0 else DocumentStatus.PARSED
                 await self._update_status(session, doc, final_status)
+                await self._update_job(
+                    session,
+                    job,
+                    status=JobStatus.completed,
+                    progress=1.0,
+                    step="Completed",
+                    completed_at=datetime.now(timezone.utc),
+                )
 
                 result["success"] = True
                 result["status"] = final_status.value
@@ -182,6 +218,24 @@ class DocumentProcessor:
                     if doc:
                         doc.status = DocumentStatus.FAILED
                         doc.error_message = str(e)
+                        
+                        # Update job status
+                        job_result = await session.execute(
+                            select(ProcessingJob)
+                            .where(ProcessingJob.document_id == doc.id)
+                            .order_by(ProcessingJob.created_at.desc())
+                            .limit(1)
+                        )
+                        job = job_result.scalar_one_or_none()
+                        if job:
+                            await self._update_job(
+                                session,
+                                job,
+                                status=JobStatus.failed,
+                                error=str(e),
+                                completed_at=datetime.now(timezone.utc),
+                            )
+                        
                         await session.commit()
                 except Exception:
                     pass
@@ -218,6 +272,38 @@ class DocumentProcessor:
             status=status.value,
         )
 
+    async def _update_job(
+        self,
+        session: AsyncSession,
+        job: ProcessingJob,
+        status: JobStatus | None = None,
+        progress: float | None = None,
+        step: str | None = None,
+        error: str | None = None,
+        completed_at: datetime | None = None,
+    ) -> None:
+        """Update processing job status."""
+        if status is not None:
+            job.status = status
+        if progress is not None:
+            job.progress = progress
+        if step is not None:
+            job.current_step = step
+        if error is not None:
+            job.error = error
+        if completed_at is not None:
+            job.completed_at = completed_at
+        
+        job.updated_at = datetime.now(timezone.utc)
+        await session.commit()
+        
+        logger.debug(
+            "Processing job updated",
+            job_id=str(job.id),
+            status=job.status.value if status else "unchanged",
+            progress=job.progress,
+        )
+
     async def _fetch_document_content(self, document: Document) -> bytes:
         """Fetch document content from MinIO."""
         content = self._minio_client.download_document(document.storage_path)
@@ -249,13 +335,15 @@ class DocumentProcessor:
         return parsed
 
     def _chunk_document(self, parsed_doc: Any, document_id: str) -> list[DocumentChunk]:
-        """Chunk parsed document."""
-        chunks = self._chunker.chunk_document(parsed_doc, document_id)
+        """Chunk parsed document using RAG pipeline (semantic chunking if enabled)."""
+        # Use RAG pipeline which handles semantic vs regular chunking
+        chunks = self._rag_pipeline.chunk_document(parsed_doc, document_id)
         
         logger.debug(
             "Document chunked",
             document_id=document_id,
             chunks=len(chunks),
+            semantic_chunking=self._rag_pipeline.use_semantic_chunking,
         )
         
         return chunks
@@ -328,8 +416,12 @@ class DocumentProcessor:
             count=len(embeddings),
         )
 
-    async def _extract_rules(self, chunks: list[DocumentChunk]) -> list[Any]:
-        """Extract rules from chunks using LLM."""
+    async def _extract_rules(
+        self, 
+        chunks: list[DocumentChunk], 
+        document_id: str
+    ) -> list[Any]:
+        """Extract rules from chunks using ExtractionAgent (LangGraph-based)."""
         if not chunks:
             logger.warning("No chunks available for rule extraction")
             return []
@@ -337,36 +429,44 @@ class DocumentProcessor:
         try:
             llm = get_llm_provider()
             logger.info(
-                "Starting rule extraction",
+                "Starting rule extraction with ExtractionAgent",
                 total_chunks=len(chunks),
+                document_id=document_id,
                 llm_provider=llm.provider_name if hasattr(llm, 'provider_name') else 'unknown',
             )
             
-            extractor = SimpleRuleExtractor(llm)
-            
-            # Extract from first N chunks to avoid rate limits
-            max_chunks = min(len(chunks), 5)  # Process up to 5 chunks
-            chunks_to_process = chunks[:max_chunks]
-            
-            logger.info(
-                "Processing chunks for rule extraction",
-                chunks_to_process=max_chunks,
-                chunk_previews=[chunk.content[:100] + "..." if len(chunk.content) > 100 else chunk.content for chunk in chunks_to_process[:2]],
+            # Use ExtractionAgent instead of SimpleRuleExtractor
+            # This processes ALL chunks (no limit) with multi-step workflow
+            agent = ExtractionAgent(
+                llm_provider=llm,
+                max_tokens=4096,
+                temperature=0.1,
             )
             
-            rules = await extractor.extract_from_chunks(chunks_to_process)
+            # Run the agent workflow - processes all chunks
+            extraction_state = await agent.run(
+                document_id=document_id,
+                chunks=chunks,
+                confidence_threshold=0.5,
+            )
+            
+            rules = extraction_state.extracted_rules
             
             logger.info(
-                "Rules extracted",
-                chunks_processed=max_chunks,
+                "Rules extracted via ExtractionAgent",
+                chunks_processed=extraction_state.current_chunk_index,
+                total_chunks=len(chunks),
                 rules_found=len(rules),
+                ambiguities=len(extraction_state.ambiguities),
+                processing_time_ms=round(extraction_state.processing_time_ms, 2),
                 rule_names=[r.name for r in rules[:5]] if rules else [],
             )
             
             if not rules:
                 logger.warning(
                     "No rules extracted from chunks",
-                    chunks_processed=max_chunks,
+                    chunks_processed=extraction_state.current_chunk_index,
+                    total_chunks=len(chunks),
                     hint="Check LLM provider configuration and chunk content",
                 )
             
@@ -423,6 +523,7 @@ async def process_document_task(document_id: str) -> dict[str, Any]:
     Background task to process a document.
     
     This function is designed to be called from FastAPI BackgroundTasks.
+    FastAPI's BackgroundTasks supports async functions and will await them.
     
     Args:
         document_id: Document UUID to process
@@ -430,6 +531,26 @@ async def process_document_task(document_id: str) -> dict[str, Any]:
     Returns:
         Processing result
     """
-    processor = get_document_processor()
-    return await processor.process_document(document_id)
+    try:
+        logger.info(
+            "Background processing task started",
+            document_id=document_id,
+        )
+        processor = get_document_processor()
+        result = await processor.process_document(document_id)
+        logger.info(
+            "Background processing task completed",
+            document_id=document_id,
+            success=result.get("success", False),
+        )
+        return result
+    except Exception as e:
+        logger.exception(
+            "Background processing task failed",
+            document_id=document_id,
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        # Re-raise to ensure FastAPI logs the error
+        raise
 

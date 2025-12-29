@@ -23,6 +23,7 @@ from api.routes import (
     lookup_router,
     regression_router,
     simulation_router,
+    artifacts_router,
 )
 from config import settings, setup_logging, get_logger
 from database import init_db, close_db
@@ -120,6 +121,7 @@ def create_application() -> FastAPI:
     app.include_router(simulation_router, prefix=settings.api_prefix)
     app.include_router(regression_router, prefix=settings.api_prefix)
     app.include_router(lookup_router, prefix=settings.api_prefix)
+    app.include_router(artifacts_router, prefix=settings.api_prefix)
 
     # Root redirect to docs
     @app.get("/", include_in_schema=False)

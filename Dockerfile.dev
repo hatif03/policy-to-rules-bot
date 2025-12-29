@@ -3,13 +3,14 @@
 
 FROM python:3.11-slim
 
-# Install system dependencies
+# Install system dependencies (including OpenMP for sentence-transformers)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
     pkg-config \
     curl \
     git \
+    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Set working directory

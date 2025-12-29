@@ -4,6 +4,7 @@ Contains all route handlers organized by feature.
 """
 
 from api.routes.ambiguity import router as ambiguity_router
+from api.routes.artifacts import router as artifacts_router
 from api.routes.documents import router as documents_router
 from api.routes.extraction import router as extraction_router
 from api.routes.generation import router as generation_router
@@ -21,4 +22,5 @@ __all__ = [
     "simulation_router",
     "regression_router",
     "lookup_router",
+    "artifacts_router",
 ]

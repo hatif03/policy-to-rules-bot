@@ -32,10 +32,11 @@ RUN python -m spacy download en_core_web_sm
 # ==============================================================================
 FROM python:3.11-slim AS runtime
 
-# Install runtime dependencies
+# Install runtime dependencies (including OpenMP for sentence-transformers)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     curl \
+    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user for security

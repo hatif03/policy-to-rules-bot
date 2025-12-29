@@ -1,5 +1,5 @@
 """
-API routes for DMN and Drools code generation.
+API routes for DMN, Drools, Blaze, Python, and Java code generation.
 """
 
 from pydantic import BaseModel, Field
@@ -574,5 +574,317 @@ async def download_drl(request: GenerateDroolsRequest) -> Response:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate DRL: {str(e)}",
+        )
+
+
+# ================== Blaze Generation Endpoints ==================
+
+
+class GenerateBlazeRequest(BaseModel):
+    """Request to generate Blaze rules from extracted rules."""
+
+    rules: list[ExtractedRuleBase]
+    package_name: str = Field(default="policy_rules", description="Package name for Blaze rules")
+
+
+class GenerateBlazeResponse(BaseModel):
+    """Response from Blaze generation."""
+
+    code: str
+    rule_count: int
+
+
+@router.post(
+    "/blaze",
+    response_model=GenerateBlazeResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate Blaze rules from extracted rules",
+    description="Generate standalone Python code implementing Blaze rules.",
+)
+async def generate_blaze(request: GenerateBlazeRequest) -> GenerateBlazeResponse:
+    """Generate Blaze rules from extracted rules."""
+    from services.generation.blaze.generator import BlazeGenerator
+
+    logger.info(
+        "Blaze generation request",
+        rules_count=len(request.rules),
+        package_name=request.package_name,
+    )
+
+    try:
+        generator = BlazeGenerator()
+        rule_set = generator.generate_rules(
+            rules=request.rules,
+            package_name=request.package_name,
+        )
+        code = generator.to_python_code(rule_set)
+
+        logger.info(
+            "Blaze rules generated",
+            package_name=request.package_name,
+            rule_count=len(rule_set.rules),
+        )
+
+        return GenerateBlazeResponse(
+            code=code,
+            rule_count=len(rule_set.rules),
+        )
+
+    except Exception as e:
+        logger.exception("Blaze generation failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Blaze generation failed: {str(e)}",
+        )
+
+
+@router.post(
+    "/blaze/download",
+    status_code=status.HTTP_200_OK,
+    summary="Download Blaze rules as Python file",
+    description="Generate and download Blaze rules as a Python file.",
+    response_class=Response,
+)
+async def download_blaze(request: GenerateBlazeRequest) -> Response:
+    """Generate and return Blaze rules as downloadable Python file."""
+    from services.generation.blaze.generator import BlazeGenerator
+
+    logger.info("Blaze download request", package_name=request.package_name)
+
+    try:
+        generator = BlazeGenerator()
+        rule_set = generator.generate_rules(
+            rules=request.rules,
+            package_name=request.package_name,
+        )
+        code = generator.to_python_code(rule_set)
+
+        filename = f"{request.package_name.replace(' ', '_').lower()}.py"
+
+        return Response(
+            content=code,
+            media_type="text/x-python",
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}",
+            },
+        )
+
+    except Exception as e:
+        logger.exception("Blaze download failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate Blaze rules: {str(e)}",
+        )
+
+
+# ================== Python Generation Endpoints ==================
+
+
+class GeneratePythonRequest(BaseModel):
+    """Request to generate Python code from extracted rules."""
+
+    rules: list[ExtractedRuleBase]
+    module_name: str = Field(default="policy_rules", description="Name of the Python module")
+    as_class: bool = Field(default=False, description="Generate as a class instead of functions")
+
+
+class GeneratePythonResponse(BaseModel):
+    """Response from Python generation."""
+
+    code: str
+    function_count: int
+    class_count: int
+
+
+@router.post(
+    "/python",
+    response_model=GeneratePythonResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate Python code from extracted rules",
+    description="Generate standalone Python functions or classes implementing the rules.",
+)
+async def generate_python(request: GeneratePythonRequest) -> GeneratePythonResponse:
+    """Generate Python code from extracted rules."""
+    from services.generation.python.generator import PythonGenerator
+
+    logger.info(
+        "Python generation request",
+        rules_count=len(request.rules),
+        module_name=request.module_name,
+        as_class=request.as_class,
+    )
+
+    try:
+        generator = PythonGenerator()
+        module = generator.generate_module(
+            rules=request.rules,
+            module_name=request.module_name,
+            as_class=request.as_class,
+        )
+        code = generator.to_python_code(module)
+
+        logger.info(
+            "Python code generated",
+            module_name=request.module_name,
+            functions=len(module.functions),
+            classes=len(module.classes),
+        )
+
+        return GeneratePythonResponse(
+            code=code,
+            function_count=len(module.functions),
+            class_count=len(module.classes),
+        )
+
+    except Exception as e:
+        logger.exception("Python generation failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Python generation failed: {str(e)}",
+        )
+
+
+@router.post(
+    "/python/download",
+    status_code=status.HTTP_200_OK,
+    summary="Download Python code as file",
+    description="Generate and download Python code as a .py file.",
+    response_class=Response,
+)
+async def download_python(request: GeneratePythonRequest) -> Response:
+    """Generate and return Python code as downloadable file."""
+    from services.generation.python.generator import PythonGenerator
+
+    logger.info("Python download request", module_name=request.module_name)
+
+    try:
+        generator = PythonGenerator()
+        module = generator.generate_module(
+            rules=request.rules,
+            module_name=request.module_name,
+            as_class=request.as_class,
+        )
+        code = generator.to_python_code(module)
+
+        filename = f"{request.module_name.replace(' ', '_').lower()}.py"
+
+        return Response(
+            content=code,
+            media_type="text/x-python",
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}",
+            },
+        )
+
+    except Exception as e:
+        logger.exception("Python download failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate Python code: {str(e)}",
+        )
+
+
+# ================== Java Generation Endpoints ==================
+
+
+class GenerateJavaRequest(BaseModel):
+    """Request to generate Java code from extracted rules."""
+
+    rules: list[ExtractedRuleBase]
+    package_name: str = Field(default="com.policy.rules", description="Java package name")
+    class_name: str = Field(default="PolicyRules", description="Java class name")
+
+
+class GenerateJavaResponse(BaseModel):
+    """Response from Java generation."""
+
+    code: str
+    method_count: int
+
+
+@router.post(
+    "/java",
+    response_model=GenerateJavaResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate Java code from extracted rules",
+    description="Generate standalone Java class implementing the rules.",
+)
+async def generate_java(request: GenerateJavaRequest) -> GenerateJavaResponse:
+    """Generate Java code from extracted rules."""
+    from services.generation.java.generator import JavaGenerator
+
+    logger.info(
+        "Java generation request",
+        rules_count=len(request.rules),
+        package_name=request.package_name,
+        class_name=request.class_name,
+    )
+
+    try:
+        generator = JavaGenerator()
+        java_class = generator.generate_class(
+            rules=request.rules,
+            package_name=request.package_name,
+            class_name=request.class_name,
+        )
+        code = generator.to_java_code(java_class)
+
+        logger.info(
+            "Java code generated",
+            package_name=request.package_name,
+            class_name=request.class_name,
+            methods=len(java_class.methods),
+        )
+
+        return GenerateJavaResponse(
+            code=code,
+            method_count=len(java_class.methods),
+        )
+
+    except Exception as e:
+        logger.exception("Java generation failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Java generation failed: {str(e)}",
+        )
+
+
+@router.post(
+    "/java/download",
+    status_code=status.HTTP_200_OK,
+    summary="Download Java code as file",
+    description="Generate and download Java code as a .java file.",
+    response_class=Response,
+)
+async def download_java(request: GenerateJavaRequest) -> Response:
+    """Generate and return Java code as downloadable file."""
+    from services.generation.java.generator import JavaGenerator
+
+    logger.info("Java download request", class_name=request.class_name)
+
+    try:
+        generator = JavaGenerator()
+        java_class = generator.generate_class(
+            rules=request.rules,
+            package_name=request.package_name,
+            class_name=request.class_name,
+        )
+        code = generator.to_java_code(java_class)
+
+        filename = f"{request.class_name}.java"
+
+        return Response(
+            content=code,
+            media_type="text/x-java-source",
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}",
+            },
+        )
+
+    except Exception as e:
+        logger.exception("Java download failed", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate Java code: {str(e)}",
         )
 

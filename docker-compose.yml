@@ -76,10 +76,10 @@ services:
       CLAMAV_PORT: 3310
       PII_DETECTION_ENABLED: "false"
       
-      # LLM Provider - Using Ollama (local, no rate limits)
+      # LLM Provider - Using Groq (ultra-fast, works reliably)
       # Options: vllm, ollama, openai, azure, bedrock, gemini, groq
-      # Force Ollama to avoid rate limits (override .env if set)
-      LLM_PROVIDER: ollama
+      # Using Groq for reliable extraction (override .env if set)
+      LLM_PROVIDER: ${LLM_PROVIDER:-groq}
       OLLAMA_API_URL: http://ollama:11434
       OLLAMA_MODEL_NAME: ${OLLAMA_MODEL_NAME:-mistral:7b}
       
@@ -107,6 +107,13 @@ services:
       # Groq
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL_NAME: ${GROQ_MODEL_NAME:-qwen/qwen3-32b}
+      
+      # RAG Pipeline Settings
+      RAG_USE_SEMANTIC_CHUNKING: ${RAG_USE_SEMANTIC_CHUNKING:-true}
+      RAG_USE_RERANKING: ${RAG_USE_RERANKING:-true}
+      RAG_USE_COMPRESSION: ${RAG_USE_COMPRESSION:-true}
+      RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}
+      COMPRESSION_LLM_MODEL: ${COMPRESSION_LLM_MODEL:-}
       
       # Redis (optional caching)
       REDIS_ENABLED: "true"
@@ -201,7 +208,51 @@ services:
       - policy-rules-network
 
   # ===========================================================================
-  # Redis (Caching)
+  # Celery Worker (Background Task Processing)
+  # ===========================================================================
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.ollama
+    container_name: policy-rules-celery-worker
+    command: celery -A services.tasks.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      # Copy all environment variables from app service
+      - DATABASE_HOST=${DATABASE_HOST:-postgres}
+      - DATABASE_PORT=${DATABASE_PORT:-5432}
+      - DATABASE_NAME=${DATABASE_NAME:-policy_rules_db}
+      - DATABASE_USER=${DATABASE_USER:-postgres}
+      - DATABASE_PASSWORD=${DATABASE_PASSWORD:-postgres}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_ENABLED=true
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
+      - MINIO_SECURE=false
+      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - OLLAMA_API_URL=${OLLAMA_API_URL:-http://ollama:11434}
+      - OLLAMA_MODEL_NAME=${OLLAMA_MODEL_NAME:-mistral:7b}
+      - RAG_USE_SEMANTIC_CHUNKING=${RAG_USE_SEMANTIC_CHUNKING:-true}
+      - RAG_USE_RERANKING=${RAG_USE_RERANKING:-true}
+      - RAG_USE_COMPRESSION=${RAG_USE_COMPRESSION:-true}
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    networks:
+      - policy-rules-network
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Redis (Caching & Celery Broker)
   # ===========================================================================
   redis:
     image: redis:7-alpine
